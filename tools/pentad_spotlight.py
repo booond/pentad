@@ -655,10 +655,23 @@ def handle(request, state_root, emoji_path, cache=None):
             raise ValueError('Invalid text')
         copy_to_clipboard(text.encode())
         return dict(ok=True)
-    if operation in ('copy-clip', 'delete-clip', 'preview-clip', 'text-clip'):
+    if operation in ('copy-clip', 'delete-clip', 'preview-clip', 'text-clip', 'tool-clip'):
         identity = request.get('id')
         if not isinstance(identity, str) or not re.fullmatch(r'\d{1,20}', identity):
             raise ValueError('Invalid clipboard identity')
+        if operation == 'tool-clip':
+            limit = request.get('maxBytes')
+            if type(limit) is not int or not 1 <= limit <= 262144:
+                raise ValueError('Invalid text limit')
+            # Decode only on explicit action. Do not reuse the lossy 4096-character
+            # preview or silently truncate, even for multiline or Unicode content.
+            data = command(['cliphist', 'decode', identity])
+            if not data or len(data) > limit or b'\0' in data:
+                return dict(ok=False, reason='invalid-tool-text')
+            try:
+                return dict(ok=True, text=data.decode('utf-8'))
+            except UnicodeDecodeError:
+                return dict(ok=False, reason='invalid-tool-text')
         if operation == 'delete-clip':
             command(['cliphist', 'delete', identity])
         else:

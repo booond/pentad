@@ -22,6 +22,7 @@ import './bar-action-effects.mjs' as BarEffects
 import '../logic/workspaces.mjs' as Workspaces
 import '../logic/spotlight-contributions.mjs' as ContributionLogic
 import '../logic/spotlight-file-actions.mjs' as FileActions
+import '../logic/spotlight-text-actions.mjs' as TextActions
 import '../logic/spotlight-tool-commands.mjs' as ToolCommands
 
 QtObject {
@@ -1250,6 +1251,36 @@ QtObject {
             const input = FileActions.fileToolInput(result, id, services.plugins?.catalog, output);
             if (input && services.popups.open('left', output)) workspace.picked = input;
         });
+    }
+    // A clipboard action stages only the selected entry in a local tool. Enter
+    // and Copy still use the ordinary clipboard path; neither is invoked here.
+    function openClipboardTool(result, id, revision) {
+        const workspace = services.toolWorkspace;
+        const output = outputName;
+        const fresh = () => !services.preview && !services.safeMode && !!services.popups
+            && services.toolWorkspace === workspace && workspace?.canRequestToolSetup('', '')
+            && (services.plugins?.revision ?? 0) === revision;
+        if (!visible || pending || choosingWindowsFor || !output || query !== rankedQuery
+                || selectedResult?.id !== result?.id || !fresh()) return false;
+        const payload = TextActions.textToolRequest(result, id, services.plugins?.catalog);
+        if (!payload) return false;
+        const token = session.beginAction();
+        if (!token) return false;
+        actionPending = session.actionPending; error = ''; status = '';
+        request(payload, reply => {
+            const current = session.endAction(token);
+            if (!session.live(token)) return;
+            actionPending = session.actionPending;
+            if (!current || selectedResult?.id !== result.id || outputName !== output
+                    || query !== rankedQuery || !fresh()) return;
+            const input = TextActions.textToolInput(result, id, services.plugins?.catalog, output, revision, reply);
+            if (!input) { error = tr('Could not open this clipboard text in the tool.'); return; }
+            handOff(() => {
+                if (fresh() && TextActions.localTextTool(services.plugins?.catalog, input.targetId)
+                        && services.popups.open('left', output)) workspace.picked = input;
+            });
+        });
+        return true;
     }
     // Only the selected row calls this. The left panel opens a new, unsent draft on this
     // output; the ordinary composer still owns the Send button, model selection and policy.

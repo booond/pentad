@@ -60,6 +60,8 @@ Details open on demand in the same panel: application description/executable, ca
 
 Clipboard requires `cliphist` and `wl-copy`, with a clipboard watcher configured in the session. Native clipboard calls are binary-safe, use argv directly and have an 800ms watchdog. History refreshes on each clipboard query. Provider failures do not prevent other searches.
 
+In clipboard mode, select a text entry and press Tab to open it directly in QR code, Encode / decode, Text cleaner, Text case, JSON formatter or YAML ↔ JSON. The list is limited to available built-in local text tools. The selected action decodes the complete entry within that tool’s UTF-8 byte limit; it never uses or truncates to the short preview. The Tools drawer appears on the same output, preserving an existing draft until Replace or Append is chosen. It does not change the clipboard, start an online action, or save the entry to launch history. Enter, Shift+Enter and Ctrl+Delete retain their usual clipboard behavior.
+
 ## Local file filters and assistant
 
 For everyday use, click **Filters** beside the search field or press **Ctrl+F**. Choose a file type, modification time, size, or a real folder from your home directory (including localized folder names). Choose a different folder by typing its relative path. The current filter appears as a plain-language chip, and the query field remains ordinary text. Add more filters to combine them. Click an active chip to remove only that filter, or use the Remove filter rows in the guide; with an empty field, Backspace removes the last filter. Escape closes the guide without closing Spotlight or applying a change.

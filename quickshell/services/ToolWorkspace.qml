@@ -114,11 +114,13 @@ QtObject {
     function toggleFavorite(id) {
         favorites = favorites.indexOf(id) >= 0 ? favorites.filter(function(value) { return value !== id; }) : favorites.concat([id]);
     }
-    function receive(value, compatibleIds, targetId) {
+    function receive(value, compatibleIds, targetId, localTextRevision) {
         deliveryOutput = '';
         if (!targetId) selectedTool = '';
         ingressMessage = '';
-        pendingInput = { value: value, compatibleIds: compatibleIds, targetId: targetId || '' };
+        const input = { value: value, compatibleIds: compatibleIds, targetId: targetId || '' };
+        if (localTextRevision !== undefined) input.localTextRevision = localTextRevision;
+        pendingInput = input;
     }
     function clearIngress() {
         // The confirmation belongs only to the pending input. Cancel (or a

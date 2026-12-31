@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQml
 import "../logic/spotlight-contributions.mjs" as Contributions
 import "../logic/spotlight-file-actions.mjs" as FileActions
+import "../logic/spotlight-text-actions.mjs" as TextActions
 
 QtObject {
     id: root
@@ -15,6 +16,8 @@ QtObject {
     readonly property int toolRevision: services.plugins?.revision ?? 0
     readonly property bool fileToolsReady: active && !!services.fileInput && !!services.toolWorkspace
         && !services.toolWorkspace.picked && !services.toolWorkspace.pendingInput && !!services.popups
+    readonly property bool textToolsReady: active && !!services.popups
+        && !!services.toolWorkspace && services.toolWorkspace.canRequestToolSetup?.('', '') === true
     onToolRevisionChanged: ++selectionEpoch
     property int selectionEpoch: 0
     onTargetIdChanged: ++selectionEpoch
@@ -44,7 +47,9 @@ QtObject {
             catalogFor: fresh ? null : catalogForKind });
         const builtinFiles = fileToolsReady ? FileActions.fileToolRows(result, {catalog: services.plugins?.catalog,
             revision: toolRevision, token: host.session.token(), text: (source, args) => services.text(source, args)}) : [];
-        return builtinFiles.concat(extensions);
+        const builtinText = textToolsReady ? TextActions.textToolRows(result, {catalog: services.plugins?.catalog,
+            revision: toolRevision, token: host.session.token(), text: (source, args) => services.text(source, args)}) : [];
+        return builtinFiles.concat(builtinText, extensions);
     }
     function arm(offered, at, selectOnPress) {
         if (!active || !['results', 'actions'].includes(host.page) || !offered || !Number.isInteger(at)) return null;
@@ -60,6 +65,7 @@ QtObject {
         const row = rowsFor(result, true).find(item => Contributions.sameOffer(item, receipt.row));
         if (!row) return false;
         if (!row.ownerId) {
+            if (row.id.startsWith(TextActions.prefix)) return host.openClipboardTool(result, row.id, row.revision);
             if (row.id.startsWith(FileActions.providerId + '/')) return host.openFileTool(result, row.id, row.revision);
             return row.id === 'launch-profiles' && host.showLaunchProfiles();
         }

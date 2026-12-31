@@ -6,6 +6,7 @@ import qs.plugins
 import qs.theme
 import '../../logic/sidebar.mjs' as Sidebar
 import '../../logic/tool-catalog.mjs' as ToolLogic
+import '../../logic/spotlight-text-actions.mjs' as TextActions
 import '../../logic/drag-drop.mjs' as DropLogic
 import '../../logic/file-tools.mjs' as Files
 import '../../logic/drop-plan.mjs' as Plan
@@ -99,8 +100,10 @@ Item {
         if (accepted) drag.accept(Qt.CopyAction);
     }
 
-    function routeItems(items, targetId, preset) {
-        const compatible = ToolLogic.compatibleTools(root.toolEntries, items).map(entry => entry.manifest.id);
+    function routeItems(items, targetId, preset, localTextRevision) {
+        const entries = localTextRevision === undefined ? root.toolEntries
+            : [TextActions.localTextTool(root.services.plugins.catalog, targetId)].filter(Boolean);
+        const compatible = ToolLogic.compatibleTools(entries, items).map(entry => entry.manifest.id);
         if (!compatible.length) {
             ingressError = 'No available tool accepts this input.';
             root.toolState.preset = null;
@@ -121,7 +124,7 @@ Item {
         root.toolState.preset = preset || null;
         if (targetId) root.toolState.selectTool(targetId, true);
         else root.toolState.selectedTool = '';
-        root.toolState.receive(items, compatible, targetId || '');
+        root.toolState.receive(items, compatible, targetId || '', localTextRevision);
         if (targetId) root.toolState.deliveryOutput = root.outputId;
         if (targetId) inputDelivery.restart();
         return true;
@@ -357,6 +360,13 @@ Item {
         if (!pending || !id || pending.compatibleIds.indexOf(id) < 0
             || (pending.targetId && pending.targetId !== id)
             || (root.toolState.deliveryOutput && root.toolState.deliveryOutput !== root.outputId)) return;
+        if (pending.localTextRevision !== undefined && (root.services.preview || root.services.safeMode
+                || pending.localTextRevision !== root.services.plugins.revision
+                || !TextActions.localTextTool(root.services.plugins.catalog, id))) {
+            root.cancelIncoming();
+            ingressError = root.tr('This action is unavailable right now.');
+            return;
+        }
         const entry = root.toolEntries.find(item => item.manifest.id === id);
         // A Loader can briefly have no view or still expose the previous instance. onViewChanged
         // retries. Do not lose the action or append/replace choice before the recipient exists.
@@ -418,6 +428,17 @@ Item {
         const picked = root.toolState.picked;
         if (!picked || (picked.outputId && picked.outputId !== root.outputId)) return;
         root.toolState.picked = null;
+        if (picked.localTextRevision !== undefined) {
+            if (root.services.preview || root.services.safeMode || picked.localTextRevision !== root.services.plugins.revision
+                    || !root.toolState.canRequestToolSetup('', '')
+                    || !TextActions.localTextTool(root.services.plugins.catalog, picked.targetId)) return;
+            root.droppedInput = true;
+            root.ingressError = '';
+            root.cancelFileRead();
+            root.toolState.nextChoice = '';
+            root.routeItems([ToolLogic.classifyText(picked.text)], picked.targetId, null, picked.localTextRevision);
+            return;
+        }
         root.droppedInput = !!picked.outputId;
         root.toolState.nextChoice = picked.targetId ? picked.choice || '' : '';
         if (!picked.targetId) root.toolState.selectedTool = '';
