@@ -394,11 +394,14 @@ function retainedWindowIcons(rows, apps) {
 export function searchWindows(query, windows, apps = [], layoutQueries = []) {
   const clean = typeof query === 'string' ? query.trim().slice(0, MAX_QUERY) : '';
   if (!clean || commandQuery(clean) !== null || !Array.isArray(windows)) return [];
+  const scorer = compileFuzzyScorer(clean);
+  const classBound = scorer.upperBound * 0.9;
   const results = [];
   for (const window of windows.slice(0, MAX_WINDOWS)) {
     if (!window || typeof window.address !== 'string' || !/^0x[0-9a-f]+$/i.test(window.address)) continue;
     const title = cleanText(window.title, 256), windowClass = cleanText(window.class, 128);
-    const score = Math.max(fuzzyScore(clean, title), fuzzyScore(clean, windowClass) * 0.9);
+    const titleScore = scorer.score(title);
+    const score = titleScore >= classBound ? titleScore : Math.max(titleScore, scorer.score(windowClass) * 0.9);
     const match = score <= 15 && layoutQueries.length ? layoutMatch(layoutQueries, title, windowClass) : null;
     if (score <= 15 && !match) continue;
     const workspace = cleanText(String(window.workspace ?? ''), 32);
@@ -479,16 +482,32 @@ function commandResult(command, score) {
   };
 }
 
+// Host commands use at most sixteen keywords. Keep the legacy map/spread path
+// for other callers, and preserve the NaN produced by holes in a mapped array.
+function commandScore(scorer, command) {
+  const { score, upperBound } = scorer;
+  let best = score(command.title);
+  const keywords = command.keywords || [];
+  if (!Array.isArray(keywords) || keywords.length > 16 || keywords.map !== Array.prototype.map)
+    return Math.max(best, ...keywords.map(word => score(word) * 0.8));
+  const bound = upperBound * 0.8;
+  for (let i = 0, length = keywords.length; i < length; i++) {
+    if (!(i in keywords)) return NaN;
+    if (best < bound) best = Math.max(best, score(keywords[i]) * 0.8);
+  }
+  return best;
+}
+
 // Commands matching the text after ">". Text that matches nothing well can still be run as a
 // program: "Run" starts it in the background, "Run in terminal" opens it in the terminal.
 export function searchCommands(query, commands, translate = english) {
   const t = typeof translate === 'function' ? translate : english;
   const typed = commandQuery(query);
   if (typed === null || !Array.isArray(commands)) return [];
+  const scorer = typed ? compileFuzzyScorer(typed) : null;
   const results = [];
   for (const command of commands) {
-    const score = typed ? Math.max(fuzzyScore(typed, command.title),
-      ...(command.keywords || []).map(word => fuzzyScore(typed, word) * 0.8)) : 50;
+    const score = scorer ? commandScore(scorer, command) : 50;
     if (score > 15) results.push(commandResult(command, score));
   }
   results.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));

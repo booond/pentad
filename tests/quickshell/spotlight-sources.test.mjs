@@ -495,3 +495,48 @@ test('retained window icons scan each catalog entry once and never persist looku
   assert.ok(searchWindows('fixture', emptyClass, catalog).every(row => row.icon === 'application-x-executable'));
   assert.equal(reads, 0, 'empty classes require no icon lookups');
 });
+
+test('window and command scoring preserve long subsequence wins and exact action metadata', () => {
+  const long = 'abcdefghijk';
+  const interleaved = long.split('').join(' x ');
+  const window = {address: '0x1', instanceId: 'fixture-window', title: long, class: interleaved, workspace: 3};
+  const result = searchWindows(long, [window])[0];
+  assert.equal(result.score, 165 * 0.9 * 0.9, 'the class can beat a perfect title for a long query');
+  assert.deepEqual(result.actions[0].data, {address: '0x1', instanceId: 'fixture-window'});
+  const command = {id: 'cmd-fixture', title: long, keywords: [interleaved], icon: 'fixture', run: {kind: 'settings', page: 'fixture'}};
+  const rows = searchCommands('> ' + long, [command]);
+  assert.equal(rows[0].score, 165 * 0.8, 'a long weighted keyword can beat a perfect title');
+  assert.deepEqual(rows[0].run, command.run);
+  assert.deepEqual(rows.slice(-2).map(row => [row.id, row.score, row.run]), [
+    ['cmd-run', 12, {kind: 'shell', argv: ['sh', '-c', long], terminal: false}],
+    ['cmd-run-terminal', 11, {kind: 'shell', argv: ['sh', '-c', long], terminal: true}],
+  ]);
+  assert.deepEqual(searchWindows('> ' + long, [window]), []);
+  assert.deepEqual(searchCommands(long, [command]), []);
+});
+
+test('command score skips safely bounded dense terms but preserves sparse and legacy fallback semantics', () => {
+  const make = (id, title, keywords) => ({id, title, keywords, icon: 'fixture', run: {kind: 'settings', page: 'fixture'}});
+  let reads = 0;
+  const terms = Array.from({length: 16}, (_, i) => 'irrelevant ' + i);
+  for (let i = 0; i < terms.length; i++) Object.defineProperty(terms, i, {get() {reads++; return 'alpha';}});
+  const exact = make('cmd-exact', 'Alpha', terms);
+  assert.equal(searchCommands('> alpha', [exact])[0].score, 100);
+  assert.equal(reads, 0, 'short exact title cannot be improved by a weighted keyword');
+  const early = make('cmd-early', 'Other', terms);
+  assert.equal(searchCommands('> alpha', [early])[0].score, 80);
+  assert.equal(reads, 1, 'first maximum-weight keyword makes later scores unnecessary');
+  const sparse = make('cmd-sparse', 'Alpha', [, 'alpha']);
+  assert.equal(searchCommands('> alpha', [sparse]).some(row => row.id === sparse.id), false, 'map/spread of a sparse array produced NaN, even for an exact title');
+  const inherited = ['other', 'alpha'];
+  delete inherited[0];
+  Object.setPrototypeOf(inherited, Object.assign(Object.create(Array.prototype), {0: 'alpha'}));
+  assert.equal(searchCommands('> alpha', [make('cmd-inherited', 'Other', inherited)])[0].score, 80, 'Array.map checks inherited present elements');
+  const large = Array.from({length: 17}, (_, i) => i === 16 ? 'alpha' : 'other');
+  assert.equal(searchCommands('> alpha', [make('cmd-large', 'Other', large)])[0].score, 80);
+  const custom = ['other']; custom.map = fn => [fn('alpha')];
+  assert.equal(searchCommands('> alpha', [make('cmd-custom', 'Other', custom)])[0].score, 80);
+  assert.throws(() => searchCommands('> alpha', [make('cmd-bad', 'Other', 'alpha')]));
+  assert.equal(searchCommands('>', [exact])[0].score, 50, 'listing does not score keyword fields');
+  assert.equal(reads, 1);
+});
