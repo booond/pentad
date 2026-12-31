@@ -26,7 +26,8 @@ Item {
     readonly property var words: liveText && liveText.words ? liveText.words : []
     readonly property bool ready: liveText && liveText.state === 'ready'
     readonly property var areaView: view.viewRect(liveText ? liveText.rect : null)
-    readonly property var lines: LiveText.lineBoxes(words)
+    readonly property var lineIndex: LiveText.indexLines(words)
+    readonly property var lines: LiveText.lineBoxes(words, lineIndex)
     readonly property var chosen: LiveText.selectionBoxes(words, range)
     readonly property string selectedText: LiveText.selectionText(words, range)
     signal redactRequested(var boxes)
@@ -103,15 +104,15 @@ Item {
         property var anchorPoint: null
         onPressed: function (mouse) {
             anchorPoint = root.framePoint(x + mouse.x, y + mouse.y);
-            root.range = LiveText.selectRange(root.words, anchorPoint, anchorPoint);
+            root.range = LiveText.selectRange(root.words, anchorPoint, anchorPoint, root.lineIndex);
         }
         onPositionChanged: function (mouse) {
             if (pressed && anchorPoint)
-                root.range = LiveText.selectRange(root.words, anchorPoint, root.framePoint(x + mouse.x, y + mouse.y));
+                root.range = LiveText.selectRange(root.words, anchorPoint, root.framePoint(x + mouse.x, y + mouse.y), root.lineIndex);
         }
         onDoubleClicked: function (mouse) {
             // A double click takes the whole line.
-            const index = LiveText.wordAt(root.words, root.framePoint(x + mouse.x, y + mouse.y));
+            const index = LiveText.wordAt(root.words, root.framePoint(x + mouse.x, y + mouse.y), root.lineIndex);
             if (index < 0)
                 return;
             const row = root.words[index].row;

@@ -88,30 +88,44 @@ function rows(words) {
   return grouped;
 }
 
+// The per-snapshot line geometry also indexes word hit testing. Keep only offsets and
+// bounds, not a second copy of recognised text. Contiguous groups preserve reading order.
+export function indexLines(words) {
+  const list = Array.isArray(words) ? words : [];
+  const lines = [];
+  let start = 0;
+  for (const line of rows(list)) {
+    const end = start + line.length;
+    lines.push({ box: Object.assign(union(line), { row: line[0].row }), start, end });
+    start = end;
+  }
+  return lines;
+}
+
 // One box per line around its words.
-export function lineBoxes(words) {
-  return rows(Array.isArray(words) ? words : []).map(line => Object.assign(union(line), { row: line[0].row }));
+export function lineBoxes(words, lines = indexLines(words)) {
+  return lines.map(line => line.box);
 }
 
 // The word a point falls on, or the nearest one: on the line the point is level with (else the
 // nearest line), the word under it or the nearest along the line. -1 when there are no words.
-export function wordAt(words, point) {
+export function wordAt(words, point, lines = null) {
   const list = Array.isArray(words) ? words : [];
   if (!list.length || !isObject(point) || !finite(point.x) || !finite(point.y)) return -1;
-  const lines = rows(list);
   let best = null;
   let bestDistance = Infinity;
-  for (const line of lines) {
-    const box = union(line);
+  for (const line of lines || indexLines(list)) {
+    const box = line.box;
     const distance = point.y < box.y ? box.y - point.y : point.y > box.y + box.height ? point.y - box.y - box.height : 0;
     if (distance < bestDistance) {
       best = line;
       bestDistance = distance;
     }
   }
-  let chosen = best[0];
+  let chosen = list[best.start];
   let chosenDistance = Infinity;
-  for (const word of best) {
+  for (let i = best.start; i < best.end; i++) {
+    const word = list[i];
     const distance = point.x < word.x ? word.x - point.x : point.x > word.x + word.width ? point.x - word.x - word.width : 0;
     if (distance < chosenDistance) {
       chosen = word;
@@ -122,9 +136,9 @@ export function wordAt(words, point) {
 }
 
 // The words from one point to another in reading order, whichever way the drag went.
-export function selectRange(words, from, to) {
-  const a = wordAt(words, from);
-  const b = wordAt(words, to);
+export function selectRange(words, from, to, lines = indexLines(words)) {
+  const a = wordAt(words, from, lines);
+  const b = wordAt(words, to, lines);
   if (a < 0 || b < 0) return null;
   return { start: Math.min(a, b), end: Math.max(a, b) };
 }
