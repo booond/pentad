@@ -842,3 +842,46 @@ test('ranking keeps exact arithmetic and native engine order for equal and unusu
   const baseline=Array.from(sparse.slice().sort(()=>0));
   assert.deepEqual(rankResults(sparse,history,false,1000),baseline);
 });
+
+test('scoped built-ins avoid reading irrelevant snapshots and keep reusable provider defaults', () => {
+  const reads={apps:0,clipboard:0,files:0};
+  function entries(key,length,row) {
+    const list=new Array(length);
+    for(let i=0;i<length;i++)Object.defineProperty(list,i,{get(){reads[key]++;return row;}});
+    return list;
+  }
+  const data={apps:entries('apps',2002,{id:'fixture',name:'Fixture'}),clipboard:entries('clipboard',1002,{id:'x',preview:'fixture'}),files:entries('files',62,{path:'/fixture/a',name:'a'})};
+  const check=(scope,categories,expected)=>{
+    Object.keys(reads).forEach(key=>reads[key]=0);
+    assert.deepEqual(createDefaultProviders(data,scope).map(p=>p.category),categories);
+    assert.deepEqual(Object.values(reads),expected);
+  };
+  check(undefined,['calc','app','clipboard','emoji','file','web'],[2000,1000,60]);
+  check('all',['calc','app','file','web'],[2000,0,60]);
+  check('home',['app'],[2000,0,0]);
+  check('clipboard',['clipboard'],[0,1000,0]);
+  check('emoji',['emoji'],[0,0,0]);
+  check('calc',['calc'],[0,0,0]);
+  check('file',['file'],[0,0,60]);
+  check('web',['web'],[0,0,0]);
+  for(const scope of ['command','filter','assistant'])check(scope,[],[0,0,0]);
+  assert.deepEqual(createDefaultProviders({options:{calculator:false}},'calc'),[]);
+  assert.deepEqual(createDefaultProviders({options:{webSearch:false}},'web'),[]);
+});
+
+test('query-scoped defaults preserve dispatcher results, snapshots and cancellation', async () => {
+  const data={apps:[{id:'cs2.desktop',name:'Counter-Strike 2',keywords:['cs2']}],clipboard:[{id:'1',preview:'fixture clip'}],
+    emojiRecords:{en:[['😀','smile',['happy'],'smile']]},emoji:{languages:['en']},
+    files:[{path:'/fixture/file.pdf',name:'file.pdf',folder:'/fixture',score:100,size:42,modified:0}],filesQuery:'kind:pdf',
+    webTitle:text=>'Web '+text,options:{webEngine:'brave'}};
+  function scope(query){const clean=query.trim();if(clean.length>256)return undefined;const intent=detectIntent(query);return intent.mode==='all'&&!intent.cleanQuery?'home':intent.mode;}
+  for(const query of ['', ' ', 'c', 'cs2', 'cb', 'cb fixture', 'cb\tword', 'CB fixture', ':', ':smile', '=', '= 3*5', '3*5', '? text', '?x', '> fixture', '/', 'kind:', 'kind:pdf', 'ask: test', 'a longer question', 'a'.repeat(254)+'  tail']){
+    const old=await createSearchDispatcher(createDefaultProviders(data)).query(query,true);
+    const next=await createSearchDispatcher(createDefaultProviders(data,scope(query))).query(query,true);
+    assert.deepEqual(next,old,query);
+  }
+  const providers=createDefaultProviders(data,'clipboard');data.clipboard.length=0;
+  const dispatcher=createSearchDispatcher(providers),stale=dispatcher.query('cb',true);dispatcher.cancel();
+  assert.deepEqual(await stale,[]);
+  assert.equal((await dispatcher.query('cb',true))[0].id,'clip-1','relevant provider keeps its initial bounded snapshot');
+});

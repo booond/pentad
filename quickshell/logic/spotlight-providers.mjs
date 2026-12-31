@@ -790,12 +790,22 @@ export function createEmojiProvider(recordsByLocale, options = {}) {
     search(query, signal) { return Promise.resolve(searchEmojiRecords(query, recordsByLocale, options, signal)); } };
 }
 
-export function createDefaultProviders({ apps = [], layoutQueries = [], personalization = {}, clipboard = [], emojiRecords = {}, emoji = {}, files = [], filesQuery = '', webTemplate, webTitle, options = {} } = {}) {
+export function createDefaultProviders({ apps = [], layoutQueries = [], personalization = {}, clipboard = [], emojiRecords = {}, emoji = {}, files = [], filesQuery = '', webTemplate, webTitle, options = {} } = {}, scope = undefined) {
   const settings = Object.assign({}, spotlightOptionDefaults, options);
-  const engine = webSearchEngines.find(item => item.id === settings.webEngine) || webSearchEngines[0];
-  const providers = [createAppsProvider(apps, layoutQueries, personalization), createClipboardProvider(clipboard), createEmojiProvider(emojiRecords, emoji),
-    createFilesProvider(files, filesQuery)];
-  if (settings.calculator !== false) providers.unshift(createMathProvider());
-  if (settings.webSearch !== false) providers.push(createWebSearchProvider(webTemplate || engine.template, webTemplate ? undefined : engine.name, webTitle));
+  // The host creates a new dispatcher for every wave. A scoped factory need not
+  // snapshot data for categories the dispatcher cannot ask. Calls without a
+  // scope still return the reusable, complete provider set.
+  const allows = category => !scope || (scope === 'home' ? category === 'app'
+    : scope === 'all' ? category !== 'clipboard' && category !== 'emoji' : category === scope);
+  const providers = [];
+  if (allows('calc') && settings.calculator !== false) providers.push(createMathProvider());
+  if (allows('app')) providers.push(createAppsProvider(apps, layoutQueries, personalization));
+  if (allows('clipboard')) providers.push(createClipboardProvider(clipboard));
+  if (allows('emoji')) providers.push(createEmojiProvider(emojiRecords, emoji));
+  if (allows('file')) providers.push(createFilesProvider(files, filesQuery));
+  if (allows('web') && settings.webSearch !== false) {
+    const engine = webSearchEngines.find(item => item.id === settings.webEngine) || webSearchEngines[0];
+    providers.push(createWebSearchProvider(webTemplate || engine.template, webTemplate ? undefined : engine.name, webTitle));
+  }
   return providers;
 }

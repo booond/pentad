@@ -683,8 +683,9 @@ QtObject {
     function accept(token) {
         if (choosingWindowsFor || !session.current(token)) return;
         dispatcher.cancel();
+        const intent = Intent.detectIntent(query);
         // "game …" lists games only: the games source and the desktop entries that are games.
-        if (Intent.detectIntent(query).mode === 'all' && Sources.gamesQueryText(query) !== null && sources.some(source => source.id === 'games')) {
+        if (intent.mode === 'all' && Sources.gamesQueryText(query) !== null && sources.some(source => source.id === 'games')) {
             const games = sources.find(source => source.id === 'games');
             const gameProviders = [Sources.createGameAppsProvider(Sources.gameApps(catalog, sourceItems.games || []), tr('Games'))];
             if (sourceItems.games?.length) gameProviders.push(Sources.createSourceProvider(games, sourceItems.games, sourceAnswered.games || ''));
@@ -694,7 +695,6 @@ QtObject {
         }
         const layoutQueries = services.config.documents.spotlight?.layoutFallback === true
             ? Sources.layoutSearchQueries(query, services.desktop?.keyboardLayoutValue, sources) : [];
-        const intent = Intent.detectIntent(query);
         const ordinary = intent.mode === 'all' && !intent.isMathExpression
             && !sources.some(source => Sources.sourceQueryText(query, source) !== null);
         const aliasIds = ordinary ? Personalization.matchAliasIndex(query, aliasIndex, steamRoutes, commands) : new Map();
@@ -702,6 +702,10 @@ QtObject {
         const included = candidateApps !== catalog && Array.from(aliasIds.keys()).some(id => id.startsWith('app-')) ? new Set(candidateApps.map(app => app.id)) : null;
         const retainedAliases = included ? catalog.filter(app => aliasIds.has('app-' + app.id) && !included.has(app.id)) : [];
         const retainedApps = retainedAliases.length ? candidateApps.concat(retainedAliases) : candidateApps;
+        // The dispatcher trims the bounded query again. Keep the unscoped factory for
+        // overlong input rather than relying on a possibly different truncated intent.
+        const scope = query.trim().length > Intent.MAX_SPOTLIGHT_QUERY_LENGTH ? undefined
+            : intent.mode === 'all' && !intent.cleanQuery ? 'home' : intent.mode;
         const providers = Search.createDefaultProviders({
             layoutQueries: layoutQueries,
             personalization: { history: rankingHistory, matches: aliasIds },
@@ -709,7 +713,7 @@ QtObject {
             apps: retainedApps, clipboard: clipboard, emojiRecords: emojiRecords, emoji: emojiOptions, files: files, filesQuery: filesQuery,
             webTitle: text => tr('Search the web for {query}', { query: text }),
             options: services.config.documents.spotlight || {}
-        });
+        }, scope);
         if (ordinary && services.config.documents.spotlight?.savedActions?.length && savedActionIndex?.rows.length)
             providers.push(Saved.createSavedActionsProvider(savedActionIndex, aliasIds, Search.fuzzyScore, tr('Saved actions')));
         providers.push(Search.createFilterProvider((source, args) => tr(source, args)));
