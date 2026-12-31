@@ -77,6 +77,79 @@ class RoutingTests(unittest.TestCase):
                 fake.run.assert_called_once_with(payload, progress=None)
 
 
+@unittest.skipUnless(worker_suite.HAS_FILE_OWNER and shutil.which('node'),
+                     "Requires compatible installed Pentad Tools host API and Node")
+class CatalogConformance(unittest.TestCase):
+    def test_shell_forms_and_quick_presets_match_owner_contract(self):
+        from pentad_tools.catalog import TOOLS
+        from pentad_tools.runner import validate as validate_owner
+
+        # Read the actual host's declarations, not another list of operation
+        # IDs, choices or counts. Dummy paths are never opened by validation.
+        script = """
+import {fileToolIds, actionsFor, defaultOptions, requestFor, quickActions, guessItems}
+  from './quickshell/logic/file-tools.mjs';
+const requests = [], forms = [], seenPresets = new Set();
+function values(action) {
+  const o = defaultOptions(action);
+  if ((action.options || []).some(f => f.id === 'pages' && f.required)) o.pages = '1-3, 5, 8-';
+  if (action.id === 'pdf.lock' || action.id === 'pdf.unlock') o.password = '  fixture  ';
+  if (action.id === 'image.crop') Object.assign(o, {
+    x:'0', y:'0', cropWidth:'10', cropHeight:'10', sourceStamp:'1:2:3:4:5', outputSize:'120'});
+  if (action.id === 'image.ocr') o.language = 'eng+ukr';
+  if (action.id === 'media.vertical') o.marks = 'off';
+  return o;
+}
+function add(action, options, count, label) {
+  const items = Array.from({length:count}, (_,i) => ({uri:'file:///fixture-'+i+'.fake'}));
+  const {timeoutMs,...request} = requestFor(action, items, options);
+  requests.push({label,request});
+}
+for (const tool of fileToolIds) for (const action of actionsFor(tool)) {
+  const min = action.min || 1, max = action.max || 100, o = values(action);
+  forms.push({id:action.id,min,max});
+  add(action,o,min,'minimum');
+  if (max !== min) add(action,o,max,'maximum');
+  for (const field of action.options || []) for (const choice of field.choices || [])
+    add(action,{...o,[field.id]:choice.id},min,field.id+':'+choice.id);
+  if (action.id === 'image.resize') for (const mode of ['fit','fill'])
+    add(action,{...o,mode,width:'120',height:'80'},min,mode);
+}
+for (const names of [['doc.pdf'],['one.pdf','two.pdf'],['photo.png'],['movie.mp4'],
+                     ['sound.mp3'],['archive.tar.gz'],['text.txt']]) {
+  const items = guessItems(names.map(name => ({kind:'file',uri:'file:///'+name})));
+  for (const tile of quickActions(items,fileToolIds,100)) {
+    if (seenPresets.has(tile.id)) continue;
+    seenPresets.add(tile.id);
+    const action = actionsFor(tile.toolId).find(a => a.id === tile.actionId);
+    add(action,{...values(action),...tile.options},items.length,'preset:'+tile.id);
+  }
+}
+console.log(JSON.stringify({forms,requests,presets:seenPresets.size}));
+"""
+        root = Path(__file__).resolve().parents[2]
+        result = subprocess.run([shutil.which('node'), '--input-type=module', '-e', script],
+                                cwd=root, capture_output=True, timeout=15, check=True)
+        fixture = json.loads(result.stdout)
+        self.assertTrue(owner.PORTABLE.issubset(TOOLS), "The supported owner operations must remain discoverable")
+        self.assertGreaterEqual(len(fixture['forms']), 30)
+        self.assertGreaterEqual(fixture['presets'], 23)
+        for form in fixture['forms']:
+            with self.subTest(operation=form['id']):
+                spec = TOOLS[form['id']]
+                self.assertLessEqual(spec.minimum, form['min'])
+                self.assertGreaterEqual(spec.maximum, form['max'])
+        for entry in fixture['requests']:
+            request = entry['request']
+            with self.subTest(operation=request['operation'], variant=entry['label']):
+                # Explicit host exceptions (e.g. branded vertical video) have
+                # different execution semantics and are covered by RoutingTests.
+                if owner.route(request) == 'owner':
+                    validated = validate_owner(request)
+                    self.assertEqual(validated['operation'], request['operation'])
+                    self.assertEqual(validated['inputs'], request['inputs'])
+
+
 @unittest.skipUnless(worker_suite.HAS_FILE_OWNER, "Requires compatible installed Pentad Tools host API")
 class RealOwnerTests(unittest.TestCase):
     def setUp(self):
