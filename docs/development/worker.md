@@ -21,7 +21,7 @@ The QML engine is single-threaded: a model call, an OCR run or a large file read
 | `quickshell/services/Worker.qml` | Owns the `Process`, the hello timer, the restart timer and the idle timer. `services.worker` on the shared container, for built-in services only: widget views and controllers are not given it. |
 | `quickshell/services/Capabilities.qml` | The capability service: binds widgets to manifests (`attach`/`detach`, host only) and sends capability calls. Policy lives in `quickshell/logic/capabilities.mjs`. |
 | `quickshell/plugins/WidgetServices.qml`, `CapabilityFacade.qml` | What a widget receives as `services` and `services.capabilities`: for a built-in widget the container without the worker, for an external one only the documented services (`quickshell/logic/widget-services.mjs`), and the capability service fixed to that widget's instance (`quickshell/logic/capability-port.mjs`). |
-| `quickshell/services/FileTools.qml` | Sends `file.run` to the worker, and falls back to the one-shot `pentad_file_tool.py` when the worker is unavailable or does not know the op. |
+| `quickshell/services/FileTools.qml` | Sends `file.run` to the worker; only a client-proven pre-dispatch failure may select the one-shot helper. Never replay a sent request. |
 | `quickshell/logic/models.mjs` | The `models` document and role resolution. |
 
 The shell starts it as `python3 -I pentad_worker.py --serve --cache-root <dir> --cache-mib <n>`. `-I` keeps the script directory off `sys.path`, so the worker appends its own directory itself, after the standard library.
@@ -100,6 +100,14 @@ A request's timeout counts from the moment the worker reads it, so time spent qu
 ### Cancellation
 
 A `cancel` for a queued request answers `cancelled` and releases its queue entry at once. For a running one, the job's child process groups are killed and its HTTP connection is closed; the job answers `cancelled` when it unwinds. A job that has not unwound 2 s later is answered anyway and finishes in the background. A timeout works the same way with the reason `timeout`. A cancel for an unknown or finished id is ignored. On the host side, `WorkerClient.cancel` settles a request that was never sent immediately, without involving the worker.
+
+### Portable file owner
+
+The resident file runner selects the installed Tools host protocol 1 before dispatch and creates a fresh FileSession with the worker's cancellation callback and progress reporter. It imports the owner lazily in the same Python interpreter, separately from CLI QR/barcode discovery. Missing, older or partial owner installations report unavailable without running a duplicate writer, including PDF passwords, archives and local speech. The one-shot helper classifies the request first and replaces itself with the same installed owner's isolated protocol-1 runner, restoring bounded JSON stdin through an anonymous private descriptor. It retains the runner's SIGTERM cleanup and does not create a nested supervisor or put passwords in arguments.
+
+Explicit host-only exceptions are translation, replay reel, marked/game-branded vertical exports, precise trim and selected audio mix, replay-shared fit, and timed GIF. Basic sidebar barcode reads remain on the existing canonical CLI client; an explicit QR-only request can use the installed host owner. These branches are selected by operation/options before dispatch, never by an owner error. Existing native replay and cached OCR/PDF routes remain unchanged. The package and ISO must pin the reviewed compatible artifact in the worker's interpreter before enabling this migration in a release.
+
+The client marks a locally rejected, unsent `unavailable` or `unsupported` result with `notDispatched: true`; this marker cannot originate from a worker reply. Only that marker permits the helper fallback. A sent request, even one whose owner reports unavailable, is terminal; no repeat of potential file publication.
 
 ## The result cache
 

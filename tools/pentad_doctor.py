@@ -103,6 +103,7 @@ FEATURES = (
             (python_module("gi", "python-gobject"), program("zenity")), any_of=True),
     Feature("Stash previews", (python_module("gi", "python-gobject"),)),
     Feature("Stash clipboard", (program("wl-copy", "wl-clipboard"), program("wl-paste", "wl-clipboard"))),
+    Feature("Shared file tools (Python host)", (Need("python", "pentad_tools.host"),)),
     Feature("Image tools and wallpaper colors", (program("magick", "imagemagick"),)),
     Feature("Audio and video tools", (program("ffmpeg"),)),
     # Not in the Arch repositories: both install with pipx (pipx install whisper-ctranslate2 auto-editor).
@@ -231,7 +232,10 @@ def has(need: Need, env, families: set[str] | None) -> bool | None:
     if need.kind == "program":
         return which(need.name, env) is not None
     if need.kind == "python":
-        return importlib.util.find_spec(need.name) is not None
+        try:
+            return importlib.util.find_spec(need.name) is not None
+        except (ImportError, AttributeError, ValueError):
+            return False
     if need.kind == "ladspa":
         return any((Path(folder) / f"{need.name}.so").is_file() for folder in sound.ladspa_dirs(env))
     if families is None:

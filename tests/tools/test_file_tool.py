@@ -19,6 +19,11 @@ from tools.pentad_file_tool import ToolError, execute, page_ranges, parse_pages,
 core = sys.modules['pentad_tool_core']
 HELPER = Path(tool.__file__).resolve()
 have = shutil.which
+try:
+    from pentad_tools.host import HOST_PROTOCOL as FILE_OWNER_PROTOCOL
+    HAS_FILE_OWNER = FILE_OWNER_PROTOCOL == 1
+except ImportError:
+    HAS_FILE_OWNER = False
 
 
 def uri(path):
@@ -383,6 +388,7 @@ class ProcessTests(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
+    @unittest.skipUnless(HAS_FILE_OWNER, "Requires installed Pentad Tools owner")
     def test_sigterm_stops_the_cli_and_removes_partial_work(self):
         fake = self.root / 'bin'
         fake.mkdir()
@@ -405,7 +411,7 @@ class ProcessTests(unittest.TestCase):
             child = int(marker.read_text())
             process.send_signal(signal.SIGTERM)
             result = json.loads(process.stdout.read())
-            self.assertEqual(process.wait(timeout=10), 0)
+            self.assertEqual(process.wait(timeout=10), 1)
         finally:
             if process.poll() is None:
                 process.kill()

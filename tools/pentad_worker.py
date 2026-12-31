@@ -818,7 +818,7 @@ def op_file_run(payload, ctx):
             sent[0] = percent
             ctx.progress({'fraction': percent / 100})
     with core.bind_progress(progress):
-        return ok(file_tool.execute(payload))
+        return ok(file_tool.dispatch(payload))
 
 
 def builtin_ops(server):

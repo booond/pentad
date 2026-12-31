@@ -21,6 +21,12 @@ WORKER = Path(worker.__file__).resolve()
 core = worker.core
 image = worker.image
 
+try:
+    from pentad_tools.host import HOST_PROTOCOL as FILE_OWNER_PROTOCOL
+    HAS_FILE_OWNER = FILE_OWNER_PROTOCOL == 1
+except ImportError:
+    HAS_FILE_OWNER = False
+
 FAKE_TESSERACT = r'''#!/bin/sh
 case "$1" in
   --version) echo "tesseract 9.9-fake"; exit 0 ;;
@@ -573,15 +579,30 @@ class OtherOpTests(WorkerTestCase):
         not_pdf = self.image('note.pdf', 'plain text')
         self.assertEqual(process.call(3, 'pdf.text', {'uri': uri(not_pdf)})['reason'], 'io')
 
+    @unittest.skipIf(HAS_FILE_OWNER, "Missing-owner scenario")
+    def test_file_run_missing_owner_does_not_run_legacy_writer(self):
+        process = self.start()
+        source = self.root / 'file.bin'
+        source.write_bytes(b'fixture')
+        result = process.call(1, 'file.run', {'operation': 'archive.create', 'inputs': [uri(source)], 'options': {'format': 'zip'}})
+        self.assertEqual(result['reason'], 'unavailable')
+        self.assertIn('Pentad Tools', result['message'])
+        self.assertEqual(source.read_bytes(), b'fixture')
+        self.assertFalse((self.root / 'file.zip').exists())
+        self.assertEqual(self.scratch_dirs(), [])
+
+    @unittest.skipUnless(HAS_FILE_OWNER, "Requires compatible installed Pentad Tools host API")
     def test_file_run_returns_the_one_shot_result(self):
         process = self.start()
         job = {'operation': 'checksum', 'inputs': [], 'text': 'abc', 'options': {}}
         result = process.call(1, 'file.run', job)
-        self.assertEqual(result['value'], worker.file_tool.execute(job))
+        self.assertEqual(result['value'], json.loads(subprocess.run([sys.executable, '-I', str(Path(worker.file_tool.__file__).resolve())],
+            input=json.dumps(job).encode(), capture_output=True, check=True, timeout=10).stdout))
         self.assertEqual(result['cached'], False)
         failed = process.call(2, 'file.run', {'operation': 'nope'})
         self.assertEqual((failed['ok'], failed['reason'], failed['message']), (False, 'io', 'Unknown operation nope'))
 
+    @unittest.skipUnless(HAS_FILE_OWNER, "Requires compatible installed Pentad Tools host API")
     def test_file_run_reports_progress_in_whole_percents(self):
         process = self.start()
         data = self.root / 'data.bin'
@@ -643,6 +664,7 @@ class ConcurrencyTests(WorkerTestCase):
         self.assertEqual(process.close(), 0)
         self.assertEqual(process.results_by_id(), {1: 1, 2: 1})
 
+    @unittest.skipUnless(HAS_FILE_OWNER, "Requires compatible installed Pentad Tools host API")
     def test_cancel_stops_a_file_run_job_and_removes_partial_work(self):
         marker = self.root / 'started'
         process = self.start(FAKE_QPDF_MARKER=str(marker))
@@ -683,7 +705,10 @@ class ConcurrencyTests(WorkerTestCase):
         self.assertTrue(process.call(100, 'worker.stats')['ok'])
         for ident in range(1, 61):
             result = process.result(ident)
-            self.assertTrue(result['ok'] or result['reason'] == 'cancelled', result)
+            allowed = {'cancelled'}
+            if not HAS_FILE_OWNER and ident % 2 == 0:
+                allowed.add('unavailable')
+            self.assertTrue(result['ok'] or result['reason'] in allowed, result)
         self.assertEqual(process.close(), 0)
         self.assertEqual(process.results_by_id(), {ident: 1 for ident in list(range(1, 61)) + [100]})
         answered = set()
@@ -1004,12 +1029,13 @@ class CancellableLoopTests(unittest.TestCase):
     def results(self, output):
         return {line['id']: line['result'] for line in self.lines(output) if line['type'] == 'result'}
 
-    def assert_slots_free_after_stop(self, server, output, stop, chunks):
+    def assert_slots_free_after_stop(self, server, output, stop, chunks, *, checksum=False):
         self.wait(lambda: sum(1 for digest in _SlowDigest.updates if digest.count) >= 3)
         started = time.monotonic()
         stop()
-        server.handle(b'{"type":"request","id":4,"op":"file.run","payload":'
-                      b'{"operation":"checksum","inputs":[],"text":"abc","options":{}}}\n')
+        op = 'file.run' if checksum else 'test.ping'
+        payload = {'operation': 'checksum', 'inputs': [], 'text': 'abc', 'options': {}} if checksum else {}
+        server.handle(json.dumps({'type': 'request', 'id': 4, 'op': op, 'payload': payload}).encode())
         self.wait(lambda: 4 in self.results(output))
         self.assertLess(time.monotonic() - started, 1.5)
         self.wait(lambda: {1, 2, 3} <= set(self.results(output)))
@@ -1030,6 +1056,7 @@ class CancellableLoopTests(unittest.TestCase):
             return worker._cached(ctx, 'test.copy', {}, payload, 'engine', lambda job: {'done': True})
         ops = worker.builtin_ops(None)
         ops['test.copy'] = copy
+        ops['test.ping'] = lambda payload, ctx: worker.ok({'done': True})
         server, output = self.server(ops)
         for ident in (1, 2, 3):
             server.handle(json.dumps({'type': 'request', 'id': ident, 'op': 'test.copy', 'payload': {'uri': source},
@@ -1045,8 +1072,9 @@ class CancellableLoopTests(unittest.TestCase):
         self.assertEqual([path for path in self.tmp.iterdir() if path.name.startswith('.pentad-tool-')], [])
         self.assertEqual(server.cache.stats()['entries'], 0)
 
+    @unittest.skipUnless(HAS_FILE_OWNER, "Requires compatible installed Pentad Tools host API")
     def test_a_cancelled_checksum_stops_and_frees_its_slot(self):
-        archive = sys.modules[worker.file_tool.checksum.__module__]
+        from pentad_tools.engine import pentad_tool_archive as archive
         real = archive.hashlib
         slow = mock.Mock(new=lambda name, data=b'': _SlowDigest(real.new(name, data)))
         self.enterContext(mock.patch.object(archive, 'hashlib', slow))
@@ -1060,7 +1088,7 @@ class CancellableLoopTests(unittest.TestCase):
         def stop():
             server.handle(b'{"type":"cancel","id":1}\n')
             server.handle(b'{"type":"cancel","id":2}\n')
-        results = self.assert_slots_free_after_stop(server, output, stop, 32)
+        results = self.assert_slots_free_after_stop(server, output, stop, 32, checksum=True)
         self.assertEqual({ident: results[ident].get('reason') for ident in (1, 2, 3)},
                          {1: 'cancelled', 2: 'cancelled', 3: 'timeout'})
         self.assertEqual(results[4]['value']['text'], real.sha256(b'abc').hexdigest())

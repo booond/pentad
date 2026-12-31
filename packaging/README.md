@@ -82,7 +82,8 @@ Optional. A missing program only turns off the feature that uses it:
 | Audio and video, PDF, archives | `ffmpeg`, `qpdf`, `gs` (`ghostscript`), `pdftoppm` and `pdftotext` (`poppler`), `7z` (`7zip`), `zstd` |
 | Text recognition, QR scanning, phone link QR | `tesseract` with `tesseract-data-eng`, `zbarimg` (`zbar`), `qrencode` |
 | Styled QR code widget and all barcode reading | Compatible [Pentad Tools](https://github.com/maxxxbond/pentad-tools) executable with QR and barcode protocol 1 and native encoder/decoder |
-| Subtitles, trim silence (media tool) | `whisper-ctranslate2` and, to trim, `auto-editor`; neither is in the Arch repositories, so install both with `pipx install whisper-ctranslate2 auto-editor`. The first run downloads the chosen Whisper model (`small` by default) from Hugging Face into `~/.cache/huggingface` |
+| Portable sidebar file jobs | Reviewed Pentad Tools with host protocol 1 installed in the same Python environment that runs Shell; an isolated CLI install alone is insufficient |
+| Subtitles, trim silence (media tool) | `whisper-ctranslate2` and, to trim, `auto-editor`; neither is in the Arch repositories, so install both with `pipx install whisper-ctranslate2 auto-editor`. The compatible Whisper CLI must already have the small model cached locally. File jobs request offline/cache-only transcription; they do not download models or retry online |
 | Model provider keys in the keyring | `secret-tool` (`libsecret`) with a Secret Service such as GNOME Keyring or KWallet |
 | Translation, YAML widget, LocalSend | `trans` (`translate-shell`) or `jq`, `yq` (`go-yq`), `localsend` |
 | Phone link (battery, find my phone, send clipboard and files) | KDE Connect (`kdeconnect`, its daemon running and the phone paired) with `busctl` (`systemd`) |
@@ -105,7 +106,7 @@ themes and both image formats are owned by the standalone application.
 If the owner is absent or incompatible, the widget explains the dependency
 and offers Retry. The basic phone-link QR remains unchanged. The bar, resident worker and sidebar file tool use the same read-only barcode owner; missing or incompatible Tools reports unavailable instead of using an old decoder. One decoded text code is copied exactly, through stdin rather than arguments. Multiple, empty or binary codes open a transient chooser; copying a selected Base64 payload is explicit. Packaging gate: before merging this migration, make a reviewed
 compatible Tools artifact available to users and add the actual signed package
-dependency to every applicable package and ISO. Do not substitute an unpinned
+dependency to every applicable package and ISO. The portable file runner needs the same reviewed package importable by the worker Python, not just its CLI. Host-only replay branding and editing remain explicit routes. Do not substitute an unpinned
 source checkout or download code at runtime.
 
 ## Arch package

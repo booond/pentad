@@ -1,6 +1,7 @@
 import { english } from './i18n.mjs';
 import { geometryProblem, outputSize } from './image-geometry.mjs';
 import { mimeMatches } from './tool-catalog.mjs';
+import { utf8Length } from './worker-protocol.mjs';
 
 // Declarative actions for the sidebar file tools. Each action names an operation of
 // tools/pentad_file_tool.py, which validates everything again before running a CLI.
@@ -150,9 +151,23 @@ export function validate(action, items, options) {
   if (problem) return { ok: false, reason: problem };
   for (const option of action.options || []) {
     const value = String(options?.[option.id] ?? '');
-    if (option.required && !value.trim()) return { ok: false, reason: `Enter ${option.label.toLowerCase()}` };
+    if (option.required && !(option.type === 'password' ? value.length : value.trim())) return { ok: false, reason: `Enter ${option.label.toLowerCase()}` };
     if (option.pattern && !option.pattern.test(value)) return { ok: false, reason: `Check ${option.label.toLowerCase()}` };
-    if (option.type === 'password' && /[\r\n]/.test(value)) return { ok: false, reason: 'The password cannot contain line breaks' };
+    if (option.type === 'password') {
+      if (/[\r\n\0]/.test(value)) return { ok: false, reason: 'The password cannot contain line breaks or NUL' };
+      const characters = Array.from(value);
+      if (characters.length > 512 || characters.some(ch => ch.length === 1 && ch.charCodeAt(0) >= 0xd800 && ch.charCodeAt(0) <= 0xdfff))
+        return { ok: false, reason: 'The password must contain valid Unicode and at most 512 characters' };
+      if (action.id === 'pdf.lock' && utf8Length(value) > 127)
+        return { ok: false, reason: 'A new PDF password is limited to 127 UTF-8 bytes' };
+    }
+    if (action.id === 'checksum' && option.id === 'expected' && value.trim()) {
+      const digest = value.replace(/\s+/g, '');
+      const lengths = { sha256: 64, sha1: 40, md5: 32, sha512: 128, blake2b: 128 };
+      const length = lengths[String(options?.algorithm || 'sha256')];
+      if (!/^[0-9a-f]+$/i.test(digest) || digest.length !== length)
+        return { ok: false, reason: 'Enter the complete expected checksum for the selected algorithm' };
+    }
   }
   return { ok: true };
 }
@@ -161,7 +176,7 @@ export function requestFor(action, items, options) {
   const values = {};
   for (const option of action.options || []) {
     const value = options?.[option.id];
-    if (value === undefined || value === null || String(value).trim() === '' || !optionShown(option, options)) continue;
+    if (value === undefined || value === null || (option.type === 'password' ? String(value) === '' : String(value).trim() === '') || !optionShown(option, options)) continue;
     values[option.id] = option.type === 'password' ? String(value) : String(value).trim();
   }
   return { operation: action.id, inputs: items.map(item => item.uri), options: values, timeoutMs: action.timeoutMs || 5 * MINUTE };
