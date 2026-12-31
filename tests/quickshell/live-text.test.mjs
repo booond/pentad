@@ -112,3 +112,21 @@ test('equivalent drag ranges keep the same selection, changed endpoints and clea
   assert.equal(sameRange({ start: 0, end: 0 }, null), false);
   assert.equal(sameRange(null, { start: 0, end: 0 }), false);
 });
+
+test('indexed selection boxes equal the original per-word geometry across complete and partial lines', () => {
+  const many = placeWords(Array.from({ length: 60 }, (_, i) => ({
+    text: 'w' + i, x: (i % 5) * 13 + (i % 2 ? 0.1 : 0.3),
+    y: Math.floor(i / 5) * 17 + (i % 3), width: 10 + (i % 7), height: 12 + (i % 4),
+    line: Math.floor(i / 5),
+  })), { x: 0.13, y: 0.37 }, 1.31);
+  const index = indexLines(many);
+  for (let start = -2; start <= many.length + 2; start++) {
+    for (let end = -2; end <= many.length + 2; end++) {
+      const range = { start, end };
+      assert.deepEqual(selectionBoxes(many, range, index), selectionBoxes(many, range));
+    }
+  }
+  assert.deepEqual(selectionBoxes(many, null, index), []);
+  assert.deepEqual(selectionBoxes(many, { start: 0.2, end: 5 }, index), []);
+  assert.deepEqual(selectionBoxes([], { start: 0, end: 1 }, []), []);
+});

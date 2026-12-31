@@ -28,7 +28,7 @@ Item {
     readonly property var areaView: view.viewRect(liveText ? liveText.rect : null)
     readonly property var lineIndex: LiveText.indexLines(words)
     readonly property var lines: LiveText.lineBoxes(words, lineIndex)
-    readonly property var chosen: LiveText.selectionBoxes(words, range)
+    readonly property var chosen: LiveText.selectionBoxes(words, range, lineIndex)
     readonly property string selectedText: LiveText.selectionText(words, range)
     signal redactRequested(var boxes)
     signal closeRequested

@@ -163,9 +163,27 @@ export function selectionText(words, range) {
   return rows(selected(words, range)).map(line => line.map(word => word.text).join(' ')).join('\n');
 }
 
-// One box per selected line, for drawing the selection.
-export function selectionBoxes(words, range) {
-  return rows(selected(words, range)).map(line => union(line));
+// One box per selected line, for drawing the selection. Whole selected lines
+// already have exact geometry in the snapshot index; only partial lines need
+// their individual word boxes unioned.
+export function selectionBoxes(words, range, lines = null) {
+  if (!lines) return rows(selected(words, range)).map(line => union(line));
+  const list = Array.isArray(words) ? words : [];
+  if (!isObject(range) || !Number.isInteger(range.start) || !Number.isInteger(range.end)) return [];
+  const start = Math.max(0, range.start), end = Math.min(list.length, Math.max(0, range.end + 1));
+  if (end <= start) return [];
+  const boxes = [];
+  for (const line of lines) {
+    if (line.end <= start) continue;
+    if (line.start >= end) break;
+    if (start <= line.start && end >= line.end) {
+      const box = line.box;
+      boxes.push({ x: box.x, y: box.y, width: box.width, height: box.height });
+    } else {
+      boxes.push(union(list.slice(Math.max(start, line.start), Math.min(end, line.end))));
+    }
+  }
+  return boxes;
 }
 
 // Boxes to cover the selected words with redactions, `pad` pixels larger on every side and kept
