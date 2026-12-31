@@ -44,7 +44,8 @@ QtObject {
             var name = event ? event.name : '';
             root.noteFocusEvent(name, event ? String(event.data || '') : '');
             if (Overview.nativeIdentityEvent(name)) root.scheduleIdentityRefresh();
-            root.invalidateOverview();
+            // The keyboard layout is independent of the window/desktop snapshot.
+            if (name !== 'activelayout') root.invalidateOverview();
             if (Overview.nativeGeometryEvent(name)) root.refreshNavigationCatalog();
             else root.scheduleNativeRefresh();
         }
