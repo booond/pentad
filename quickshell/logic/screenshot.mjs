@@ -163,19 +163,30 @@ export function pathEndAngle(annotation, atStart = false) {
 const FLATTEN_STEPS = 16;
 // Nearest place on the path to a point: its distance, the piece it lies on and where along that piece.
 export function nearestOnPath(annotation, point) {
+  return scanPath(annotation, point);
+}
+
+// For a yes/no hit we need only one sample chord within the radius, and can
+// discard a cubic whose control hull is outside the expanded pointer bounds.
+// Nearest-point editing still scans every chord and retains its tie ordering.
+function scanPath(annotation, point, hitRadius) {
   const segments = pathSegments(annotation);
+  const isHitTest = Number.isFinite(hitRadius) && hitRadius >= 0;
   let best = { distance: Infinity, segment: 0, t: 0 };
-  segments.forEach((segment, index) => {
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index];
+    if (isHitTest && !mayHitSegment(segment, point, hitRadius)) continue;
     let from = segment.a;
     for (let step = 1; step <= FLATTEN_STEPS; step++) {
       const to = segmentPoint(segment, step / FLATTEN_STEPS);
       const dx = to.x - from.x, dy = to.y - from.y, length = dx * dx + dy * dy;
       const along = length ? Math.max(0, Math.min(1, ((point.x - from.x) * dx + (point.y - from.y) * dy) / length)) : 0;
       const distance = Math.hypot(point.x - (from.x + along * dx), point.y - (from.y + along * dy));
+      if (isHitTest && distance <= hitRadius) return { distance, segment: index, t: (step - 1 + along) / FLATTEN_STEPS };
       if (distance < best.distance) best = { distance, segment: index, t: (step - 1 + along) / FLATTEN_STEPS };
       from = to;
     }
-  });
+  }
   return best;
 }
 
@@ -397,11 +408,21 @@ function mayHitPath(annotation, point, radius) {
     left = Math.min(left, points[i].x); right = Math.max(right, points[i].x);
     top = Math.min(top, points[i].y); bottom = Math.max(bottom, points[i].y);
   }
+  return mayHitBounds(left, right, top, bottom, point, radius, (right - left) / 6, (bottom - top) / 6);
+}
+
+function mayHitSegment(segment, point, radius) {
+  const { a, b, c1, c2 } = segment;
+  return mayHitBounds(Math.min(a.x, b.x, c1.x, c2.x), Math.max(a.x, b.x, c1.x, c2.x),
+    Math.min(a.y, b.y, c1.y, c2.y), Math.max(a.y, b.y, c1.y, c2.y), point, radius, 0, 0);
+}
+
+function mayHitBounds(left, right, top, bottom, point, radius, extraX, extraY) {
   const magnitude = Math.max(Math.abs(left), Math.abs(right), Math.abs(top), Math.abs(bottom),
     Math.abs(point.x), Math.abs(point.y), Math.abs(radius));
   const margin = 1e-6 + magnitude * Number.EPSILON * 16;
-  const padX = radius + (right - left) / 6 + margin;
-  const padY = radius + (bottom - top) / 6 + margin;
+  const padX = radius + extraX + margin;
+  const padY = radius + extraY + margin;
   return !(point.x < left - padX || point.x > right + padX
     || point.y < top - padY || point.y > bottom + padY);
 }
@@ -413,7 +434,7 @@ function contains(annotation, point, tolerance) {
     if (points.length === 1) return Math.hypot(point.x - points[0].x, point.y - points[0].y) <= radius;
     return points.slice(1).some((p, i) => distanceToSegment(point, points[i], p) <= radius);
   }
-  if (isPath(type)) return mayHitPath(annotation, point, radius) && nearestOnPath(annotation, point).distance <= radius;
+  if (isPath(type)) return mayHitPath(annotation, point, radius) && scanPath(annotation, point, radius).distance <= radius;
   if (type === 'brush') return false;
   if (type === 'ellipse') {
     if (!width || !height) return Math.hypot(point.x - x, point.y - y) <= radius;

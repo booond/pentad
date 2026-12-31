@@ -383,3 +383,41 @@ test('path hit filter agrees with the exact flattened test for mixed bounds, z-o
     assert.equal(hitTest(doc,point,tolerance), expected(point,tolerance), 'query ' + i);
   }
 });
+
+test('segment culling and early hits preserve the exact nearest point used by path editing', () => {
+  function flattenedNearest(row, point) {
+    let best = { distance: Infinity, segment: 0, t: 0 };
+    for (const [index, segment] of pathSegments(row).entries()) {
+      let from = segment.a;
+      for (let step = 1; step <= 16; step++) {
+        const to = segmentPoint(segment, step / 16);
+        const dx = to.x - from.x, dy = to.y - from.y, squared = dx * dx + dy * dy;
+        const along = squared ? Math.max(0, Math.min(1, ((point.x - from.x) * dx + (point.y - from.y) * dy) / squared)) : 0;
+        const distance = Math.hypot(point.x - (from.x + along * dx), point.y - (from.y + along * dy));
+        if (distance < best.distance) best = { distance, segment: index, t: (step - 1 + along) / 16 };
+        from = to;
+      }
+    }
+    return best;
+  }
+  const doc = createDocument(2000, 2000);
+  doc.annotations = [
+    { id: 'zero', type: 'line', x: 100, y: 100, width: 0, height: 0, points: [{ x: 100, y: 100 }], strokeWidth: 3 },
+    { id: 'overlapping', type: 'arrow', x: 0, y: 0, width: 1000, height: 1000,
+      points: [{ x: 100, y: 100 }, { x: 350, y: 350 }, { x: 600, y: 600 }, { x: 800, y: 800 }], strokeWidth: 2 },
+    { id: 'bent', type: 'line', x: 1400, y: 500, width: -300, height: 500,
+      points: [{ x: 1600, y: 900 }, { x: 500, y: 1200 }, { x: 600, y: 1300 }], strokeWidth: 7 },
+  ];
+  for (const point of [{ x: 100, y: 100 }, { x: 100, y: 900 }, { x: 500, y: 500 },
+    { x: 1000, y: 1000 }, { x: 550, y: 1250 }, { x: 1600, y: 890 }, { x: 1999, y: 1999 }]) {
+    const tolerance = 3;
+    let selected = null;
+    for (const row of doc.annotations) {
+      const expected = flattenedNearest(row, point);
+      assert.deepEqual(nearestOnPath(row, point), expected);
+      if (expected.distance <= tolerance + row.strokeWidth / 2) selected = row.id;
+    }
+    assert.equal(hitTest(doc, point, tolerance), selected);
+  }
+  assert.deepEqual(nearestOnPath(doc.annotations[0], { x: 100, y: 100 }), { distance: 0, segment: 0, t: 0 });
+});
