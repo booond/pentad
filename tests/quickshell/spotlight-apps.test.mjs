@@ -235,11 +235,10 @@ test('prepared catalog ignores history IDs outside actual duplicate groups', () 
   assert.equal(plan.preferenceKey(unique),'[]');
   for(const id of ['app-code-oss.desktop','app-vscode.desktop','app-empty.desktop','app-collider.desktop']) {
     const history={pinned:[id],recent:[]};
-    assert.deepEqual(JSON.parse(plan.preferenceKey(history)),[id]);
     assert.deepEqual(plan.resolve(JSON.parse(plan.preferenceKey(history))),indexApplications(entries,[id]));
   }
   const both={pinned:['app-code-oss.desktop','app-vscode.desktop'],recent:[{id:'app-unique.desktop'}]};
-  const key=plan.preferenceKey(both), before=indexApplications(entries,JSON.parse(key));
+  const key=plan.preferenceKey(both), before=indexApplications(entries,both.pinned);
   const delivered=plan.resolve(JSON.parse(key));assert.deepEqual(delivered,before);
   delivered[0].name='changed';delivered[0].keywords.push('changed');delivered[0].categories.push('changed');delivered.reverse();
   assert.deepEqual(plan.resolve(JSON.parse(key)),before,'published rows and child arrays are detached');
@@ -260,4 +259,61 @@ test('prepared catalog falls back when extra retained metadata exceeds either bu
     assert.equal(plan.resolve,undefined);
     assert.deepEqual(indexApplications(entries,JSON.parse(plan.preferenceKey(history))),indexApplications(entries,history.pinned));
   }
+});
+
+test('prepared winner key ignores changes to losing preferred copies and default winner preferences', () => {
+  const code=id=>({id,name:'Code - OSS',execString:'code-oss %F',keywords:['editor'],categories:['Utility']});
+  const entries=[code('vscode'),code('other-code'),code('code-oss'),code('a-very-long-copy')];
+  const plan=prepareApplicationCatalog(entries);
+  const key=pinned=>plan.preferenceKey({pinned,recent:[]});
+  const k0=key([]),canonical='app-code-oss.desktop',alternate='app-vscode.desktop',lower='app-other-code.desktop';
+  assert.equal(k0,'[]');
+  assert.equal(key([canonical]),k0);
+  assert.equal(key([canonical,alternate,lower]),k0);
+  const k1=key([alternate]);
+  assert.notEqual(k1,k0);
+  assert.equal(key([alternate,lower]),k1);
+  assert.equal(plan.preferenceKey({pinned:[lower],recent:[{id:alternate,count:99,used:100}]}),k1);
+  for(const pinned of [[],[canonical],[canonical,alternate],[alternate],[alternate,lower],[lower]]) {
+    assert.deepEqual(plan.resolve(JSON.parse(key(pinned))),indexApplications(entries,pinned));
+  }
+  // Existing resolve still accepts exact preferred IDs, including both contenders.
+  assert.deepEqual(plan.resolve([alternate,canonical]),indexApplications(entries,[alternate,canonical]));
+  const changed=plan.resolve(JSON.parse(k1));changed[0].name='changed';changed[0].keywords.push('changed');
+  assert.deepEqual(plan.resolve(JSON.parse(k1)),indexApplications(entries,[alternate]));
+});
+
+test('winner key preserves exact duplicate ties, field codes, and group identities', () => {
+  const entries=[
+    {id:'z',name:'Name',execString:'unknown %F'},
+    {id:'A',name:' name ',execString:' unknown   %U '},
+    {id:'a',name:'Name',execString:'unknown'},
+    {id:'odd,\n',name:'Another',execString:'different'},
+    {id:'other',name:'Another',execString:'different'},
+    {id:'empty',name:'Unique',execString:''},
+    {id:'collider',name:'id',execString:'empty.desktop'},
+  ];
+  const plan=prepareApplicationCatalog(entries);
+  for(let mask=0;mask<(1<<entries.length);mask++) {
+    const pinned=entries.filter((_,i)=>mask&(1<<i)).map(row=>'app-'+row.id+'.desktop');
+    const key=plan.preferenceKey({pinned,recent:[]});
+    assert.deepEqual(plan.resolve(JSON.parse(key)),indexApplications(entries,pinned));
+  }
+  assert.equal(plan.preferenceKey({pinned:['app-z.desktop','app-A.desktop'],recent:[]}),
+    plan.preferenceKey({pinned:['app-A.desktop'],recent:[]}));
+});
+
+test('ambiguous copied duplicate IDs reject the winner projection and use the direct fallback', () => {
+  function unusual(raw, name, command) {
+    let calls=0;
+    return {get id(){return ++calls<=4?raw:'same';},name,execString:command};
+  }
+  const plan=prepareApplicationCatalog([
+    unusual('a','Group A','program-a'),{id:'a-other',name:'Group A',execString:'program-a'},
+    unusual('b','Group B','program-b'),{id:'b-other',name:'Group B',execString:'program-b'},
+  ]);
+  assert.equal(plan.prepared,false);
+  assert.equal(plan.resolve,undefined);
+  const history={pinned:['app-same.desktop','app-missing.desktop'],recent:[]};
+  assert.equal(plan.preferenceKey(history),catalogPreferenceKey(history));
 });

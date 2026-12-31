@@ -93,29 +93,80 @@ function snapshotBudget(apps) {
   return { rows: apps.length, slots, units };
 }
 
-// The returned closures retain only owned records and duplicate IDs, not the
-// native entries, transient grouping lookup or any published mutable rows.
-function catalogPlan(groups, duplicateIds, budget) {
+// Compute the original non-preferred rank once per contender. The explicit
+// original position breaks exact ID ties without relying on sort stability.
+function orderCopies(group) {
+  return group.map((app, index) => ({ app, index, canonical: app.id === program(app.exec) + '.desktop' ? 0 : 1 }))
+    .sort((a, b) => a.canonical - b.canonical || a.app.id.length - b.app.id.length
+      || (a.app.id < b.app.id ? -1 : a.app.id > b.app.id ? 1 : a.index - b.index))
+    .map(item => item.app);
+}
+
+// The returned closures retain only owned ordered records and a bounded ID
+// lookup, not native entries, transient grouping or published mutable rows.
+function winnerPlan(ordered, lookup, count, budget) {
+  function select(ids) {
+    const chosen = Object.create(null);
+    for (const id of ids) {
+      if (typeof id !== 'string') continue;
+      const item = lookup[id];
+      if (!item) continue;
+      const group = item[0], rank = item[1];
+      if (chosen[group] === undefined || rank < chosen[group]) chosen[group] = rank;
+    }
+    return chosen;
+  }
   return {
     prepared: true,
-    preferenceKey: history => catalogPreferenceKey(history, duplicateIds),
+    preferenceKey(history) {
+      if (!count) return '[]';
+      const ids = (Array.isArray(history?.pinned) ? history.pinned : [])
+        .concat((Array.isArray(history?.recent) ? history.recent : []).map(entry => entry?.id));
+      const chosen = select(ids);
+      const selected = [];
+      // Default winners need not be encoded. Losing preferences, or adding a
+      // preference for the default winner, cannot change the published rows.
+      for (const group of Object.keys(chosen)) {
+        const rank = chosen[group];
+        if (rank > 0) selected.push('app-' + ordered[group][rank].id);
+      }
+      return JSON.stringify(selected.sort());
+    },
     resolve(preferredIds) {
-      const preferred = new Set(Array.isArray(preferredIds) ? preferredIds : []);
-      return groups.map(group => Array.isArray(group)
-        ? group.reduce((current, candidate) => preferredCopy(current, candidate, preferred))
-        : group).sort(catalogOrder)
+      const chosen = select(Array.isArray(preferredIds) ? preferredIds : []);
+      return ordered.map((group, i) => Array.isArray(group) ? group[chosen[i] ?? 0] : group)
+        .sort(catalogOrder)
         .map(app => Object.assign({}, app, { keywords: app.keywords.slice(), categories: app.categories.slice() }));
     },
     stats() { return { rows: budget.rows, slots: budget.slots, units: budget.units,
-      groups: groups.length, duplicateIds: duplicateIds.size }; },
+      groups: ordered.length, duplicateIds: count }; },
   };
+}
+
+function catalogPlan(groups, budget) {
+  const ordered = groups.map(group => Array.isArray(group) ? orderCopies(group) : group);
+  const lookup = Object.create(null);
+  let count = 0;
+  for (let group = 0; group < ordered.length; group++) {
+    const copies = ordered[group];
+    if (!Array.isArray(copies)) continue;
+    for (let rank = 0; rank < copies.length; rank++) {
+      const id = 'app-' + copies[rank].id;
+      // Native desktop IDs are unique. Preserve the legacy path for an
+      // untrusted direct input that produces ambiguous copied IDs.
+      if (lookup[id] !== undefined) return { prepared: false, preferenceKey: catalogPreferenceKey };
+      lookup[id] = [group, rank];
+      count++;
+    }
+  }
+  return winnerPlan(ordered, lookup, count, budget);
 }
 
 export function prepareApplicationCatalog(entries) {
   const apps = readApplications(entries);
   const budget = snapshotBudget(apps);
   if (!budget) return { prepared: false, preferenceKey: catalogPreferenceKey };
-  const groups = [], slots = Object.create(null), duplicateIds = new Set();
+  const groups = [], slots = Object.create(null);
   // A separate group array retains the exact first-key insertion order of Map.
   // Never depend on object key enumeration order, including integer-like keys.
   for (const app of apps) {
@@ -126,14 +177,10 @@ export function prepareApplicationCatalog(entries) {
     } else {
       const current = groups[slot];
       if (Array.isArray(current)) current.push(app);
-      else {
-        duplicateIds.add('app-' + current.id);
-        groups[slot] = [current, app];
-      }
-      duplicateIds.add('app-' + app.id);
+      else groups[slot] = [current, app];
     }
   }
-  return catalogPlan(groups, duplicateIds, budget);
+  return catalogPlan(groups, budget);
 }
 
 // Icons to try, in order, for a launcher entry. Steam writes `steam_icon_<appid>` into game shortcuts

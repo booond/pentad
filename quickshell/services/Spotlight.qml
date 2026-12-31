@@ -45,7 +45,7 @@ QtObject {
     property string rankedQuery: ''
     readonly property var selectedResult: results[selectedIndex] || null
     // Prepare from the native observable model, not from launch history.
-    // Only IDs competing for the same launch key can change a duplicate winner.
+    // Only a changed duplicate winner invalidates this prepared catalog.
     readonly property var catalogPlan: Apps.prepareApplicationCatalog(DesktopEntries.applications.values)
     readonly property string catalogPreferredKey: catalogPlan.preferenceKey(history)
     readonly property var catalog: catalogPlan.prepared ? catalogPlan.resolve(JSON.parse(catalogPreferredKey))
