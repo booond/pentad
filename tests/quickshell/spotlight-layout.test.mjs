@@ -108,3 +108,33 @@ test('the option changes only in-memory matches, never what providers or web sea
   assert.deepEqual(on.calls, off.calls);
   assert.deepEqual(on.calls, [['files', text], ['sources', text]]);
 });
+
+
+test('compiled layout scoring preserves exact words, alias weighting, ties and fallback shapes', () => {
+  const values = ['Firefox', '  FIREFOX  ', 'Wildfirefox', 'An Editor', 'Café', 'İmage', '😀 photo', 'a'.repeat(513), '', null];
+  const lists = [['firefox'], [' firefox ', 'FIREFOX'], ['editor', 'café', 'photo'], [], ['ı', 'i'], ['a', 'b', 'c', 'd'], [undefined, 'firefox'], new Set(['firefox']), Array(2)];
+  const custom = ['unrelated'];
+  custom[Symbol.iterator] = function* () { yield 'firefox'; };
+  lists.push(custom);
+  for (const queries of lists) {
+    const compiled = Search.compileLayoutMatcher(queries);
+    for (const title of values)
+      for (const alias of values)
+        assert.deepEqual(compiled(title, alias), Search.layoutMatch(queries, title, alias));
+  }
+  const input = ['firefox'];
+  const compiled = Search.compileLayoutMatcher(input);
+  input[0] = 'editor';
+  assert.deepEqual(compiled('Firefox'), { layoutQuery: 'firefox', score: 100 });
+  assert.equal(compiled('Editor'), null);
+});
+
+test('app layout score is recomputed on the next search after catalog edits and replacement', () => {
+  const apps = [{ id: 'fixture.desktop', name: 'Firefox', keywords: ['fixture'] }];
+  assert.equal(Search.searchIndexedApps('zzz', apps, ['firefox'])[0].layoutQuery, 'firefox');
+  apps[0].name = 'Editor';
+  assert.deepEqual(Search.searchIndexedApps('zzz', apps, ['firefox']), []);
+  assert.equal(Search.searchIndexedApps('zzz', apps, ['editor'])[0].title, 'Editor');
+  apps[0] = { id: 'fixture.desktop', name: 'Photo', keywords: ['zzz'] };
+  assert.equal(Search.searchIndexedApps('zzz', apps, ['firefox'])[0].layoutQuery, undefined);
+});

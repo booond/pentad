@@ -8,7 +8,7 @@ import { usageRanking } from './spotlight-dispatch.mjs';
 import { safeAliasCommand } from './spotlight-personalization.mjs';
 import { sourceSteamKey, pairedDesktop } from './spotlight-game-identity.mjs';
 import { isGameTool } from './game-identification.mjs';
-import { fuzzyScore, compileFuzzyScorer, searchIndexedApps, layoutMatch, localMatchOrder } from './spotlight-providers.mjs';
+import { fuzzyScore, compileFuzzyScorer, searchIndexedApps, compileLayoutMatcher, localMatchOrder } from './spotlight-providers.mjs';
 
 const MAX_QUERY = 256;
 const MAX_SOURCE_ITEMS = 500;
@@ -396,13 +396,18 @@ export function searchWindows(query, windows, apps = [], layoutQueries = []) {
   if (!clean || commandQuery(clean) !== null || !Array.isArray(windows)) return [];
   const scorer = compileFuzzyScorer(clean);
   const classBound = scorer.upperBound * 0.9;
+  let matchLayout;
   const results = [];
   for (const window of windows.slice(0, MAX_WINDOWS)) {
     if (!window || typeof window.address !== 'string' || !/^0x[0-9a-f]+$/i.test(window.address)) continue;
     const title = cleanText(window.title, 256), windowClass = cleanText(window.class, 128);
     const titleScore = scorer.score(title);
     const score = titleScore >= classBound ? titleScore : Math.max(titleScore, scorer.score(windowClass) * 0.9);
-    const match = score <= 15 && layoutQueries.length ? layoutMatch(layoutQueries, title, windowClass) : null;
+    let match = null;
+    if (score <= 15 && layoutQueries.length) {
+      if (!matchLayout) matchLayout = compileLayoutMatcher(layoutQueries);
+      match = matchLayout(title, windowClass);
+    }
     if (score <= 15 && !match) continue;
     const workspace = cleanText(String(window.workspace ?? ''), 32);
     results.push({ address: window.address, instanceId: window.instanceId, title, windowClass, workspace,

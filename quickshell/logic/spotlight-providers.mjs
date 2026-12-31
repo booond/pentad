@@ -34,8 +34,12 @@ export function compileFuzzyScorer(query) {
     upperBound: Math.max(100, normalized.length * 15) };
 }
 
-function fuzzyScoreNormalized(q, target) {
-  const t = String(target).toLowerCase().trim().slice(0, 512);
+function normalizedTarget(target) {
+  return String(target).toLowerCase().trim().slice(0, 512);
+}
+
+function fuzzyScoreNormalized(q, target, prepared = false) {
+  const t = prepared ? target : String(target).toLowerCase().trim().slice(0, 512);
   if (!q || !t) return 0;
   if (q === t) return 100;
   if (t.startsWith(q)) return 80 + q.length / t.length * 15;
@@ -69,8 +73,8 @@ export function wordStartScore(query, target) {
   return wordStartScoreNormalized(normalizedQuery(query), target);
 }
 
-function wordStartScoreNormalized(q, target) {
-  const t = String(target).toLowerCase().trim().slice(0, 512);
+function wordStartScoreNormalized(q, target, prepared = false) {
+  const t = prepared ? target : String(target).toLowerCase().trim().slice(0, 512);
   if (!q || !t) return 0;
   if (q === t) return 100;
   if (t.startsWith(q)) return 80 + q.length / t.length * 15;
@@ -90,6 +94,31 @@ export function layoutMatch(queries, title, alias = '') {
   return best;
 }
 
+// The keyboard adapter supplies at most three alternate spellings per query.
+// Prepare them once and reuse the normalized app title on layout fallback.
+// Keep the original matcher for other callers' array/iterable shapes.
+export function compileLayoutMatcher(queries) {
+  const fallback = (title, alias) => layoutMatch(queries, title, alias);
+  if (!Array.isArray(queries) || queries.length > 3 || queries[Symbol.iterator] !== Array.prototype[Symbol.iterator])
+    return fallback;
+  if (!queries.length) return () => null;
+  for (let i = 0; i < queries.length; i++)
+    if (typeof queries[i] !== 'string') return fallback;
+  const originals = Array.from(queries);
+  const normalized = originals.map(normalizedQuery);
+  return (title, alias = '', preparedTitle) => {
+    let best = null;
+    const t = preparedTitle === undefined ? normalizedTarget(title) : preparedTitle;
+    const a = alias ? normalizedTarget(alias) : '';
+    for (let i = 0; i < normalized.length; i++) {
+      const q = normalized[i];
+      const score = Math.max(wordStartScoreNormalized(q, t, true), a ? wordStartScoreNormalized(q, a, true) * 0.9 : 0);
+      if (score > (best?.score || 0)) best = { layoutQuery: originals[i], score };
+    }
+    return best;
+  };
+}
+
 // Apply this before the per-provider cap as well as in final ranking. Otherwise
 // popular suggestions can evict results actually matching the typed query.
 export function localMatchOrder(a, b) {
@@ -100,6 +129,8 @@ export function searchIndexedApps(query, apps, layoutQueries = [], personalizati
   const clean = typeof query === 'string' ? query.trim().slice(0, MAX_QUERY) : '';
   if (!Array.isArray(apps)) return [];
   const normalized = normalizedQuery(clean);
+  let matchLayout;
+  const prepareTitle = clean && Array.isArray(layoutQueries) && layoutQueries.length > 0 && layoutQueries.length <= 3;
   const scored = [], preferred = [];
   const history = personalization.history;
   const ranking = clean ? usageRanking(history, personalization.now) : null;
@@ -118,7 +149,9 @@ export function searchIndexedApps(query, apps, layoutQueries = [], personalizati
       continue;
     }
     const alias = haveAliases ? aliases.get('app-' + app.id) : null;
-    let best = Math.max(fuzzyScoreNormalized(normalized, app.name) * 1.5, alias?.score || 0);
+    const name = app.name;
+    const title = prepareTitle ? normalizedTarget(name) : undefined;
+    let best = Math.max(fuzzyScoreNormalized(normalized, prepareTitle ? title : name, !!prepareTitle) * 1.5, alias?.score || 0);
     // Word-start scoring is capped at 100. Stop once the maximum cannot increase.
     if (best < 100 && Array.isArray(app.keywords)) {
       const keywords = app.keywords, length = keywords.length;
@@ -132,7 +165,9 @@ export function searchIndexedApps(query, apps, layoutQueries = [], personalizati
     const score = Math.round(best);
     if (score > 15) scored.push({ app, score, weighted: score + ranking.bonus('app-' + app.id), matchedAlias: alias?.alias });
     else if (layoutQueries.length) {
-      const match = layoutMatch(layoutQueries, app.name);
+      if (!matchLayout) matchLayout = compileLayoutMatcher(layoutQueries);
+      const currentName = app.name;
+      const match = matchLayout(currentName, '', currentName === name ? title : undefined);
       if (match) scored.push({ app, score: match.score * 1.5, layoutQuery: match.layoutQuery });
     }
   }
