@@ -135,7 +135,7 @@ Slider {
             : [span - Metrics.space4 - valueTextWidth, span - Metrics.space4]
     ].some(function(box) { return box[1] > stickStart - 2 && box[0] < stickStart + stickWidth + 2 })
     property real handleRoom: handleOverInk && !hovered && !held && !steering && !visualFocus ? 0 : 1
-    Behavior on handleRoom { NumberAnimation { duration: Motion.state } }
+    Behavior on handleRoom { enabled: control.visible && !Motion.reducedMotion; PentadEffectsAnimation { speed: "fast" } }
     readonly property real handleShown: handleReveal * handleRoom
     // The thin handle shows on hover, drag and keyboard focus; the track opens around it as it appears.
     property real thinReveal: thin && enabled && (hovered || pressed || visualFocus) ? 1 : 0
@@ -246,7 +246,7 @@ Slider {
             radius: Math.min(width, height) / 2
             color: control.joined ? Theme.tokens.surface : control.hovered && control.enabled
                 ? Qt.tint(Theme.tokens.surfaceOverlay, Theme.tokens.layerHover) : Theme.tokens.surfaceOverlay
-            Behavior on color { ColorAnimation { duration: Motion.state } }
+            Behavior on color { enabled: control.visible && !Motion.reducedMotion; PentadColorAnimation { speed: "fast" } }
         }
         // The band between the real and the asked level, then the solid fill up to the real one.
         FillCapsule {
@@ -258,7 +258,7 @@ Slider {
             visible: control.large && control.valueKnown
             extent: control.solidExtent
             color: control.fillColor
-            Behavior on color { ColorAnimation { duration: Motion.state } }
+            Behavior on color { enabled: control.visible && !Motion.reducedMotion; PentadColorAnimation { speed: "fast" } }
         }
         Rectangle {
             visible: control.large && control.trailingSlot > 0
@@ -328,7 +328,7 @@ Slider {
         color: control.large ? Qt.alpha(control.inkMuted ? Theme.tokens.textMuted : control.fillInk, control.held ? 1 : 0.7)
             : !control.valueKnown ? Theme.tokens.textMuted : control.error ? Theme.tokens.error
             : control.onAccent ? Theme.tokens.onAccent : Theme.tokens.accent
-        Behavior on color { ColorAnimation { duration: Motion.state } }
+        Behavior on color { enabled: control.visible && !Motion.reducedMotion; PentadColorAnimation { speed: "fast" } }
         // Keyboard focus only: a soft halo around the grip.
         Rectangle {
             visible: !control.large && control.visualFocus
