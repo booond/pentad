@@ -421,3 +421,53 @@ test('segment culling and early hits preserve the exact nearest point used by pa
   }
   assert.deepEqual(nearestOnPath(doc.annotations[0], { x: 100, y: 100 }), { distance: 0, segment: 0, t: 0 });
 });
+
+test('brush chunk hit testing includes the connecting segment and uses points rather than the annotation box', () => {
+  const points = Array.from({ length: 130 }, (_, i) => ({ x: i <= 64 ? 10 : 300, y: 80 }));
+  const brush = { id: 'stroke', type: 'brush', x: 0, y: 0, width: 0, height: 0, points, strokeWidth: 4 };
+  const doc = { annotations: [brush] };
+  assert.equal(hitTest(doc, { x: 150, y: 82 }, 0), 'stroke', 'segment crosses the chunk boundary');
+  assert.equal(hitTest(doc, { x: 150, y: 82.1 }, 0), null);
+  assert.equal(hitTest(doc, { x: 10, y: 80 }, 0), 'stroke');
+  assert.equal(hitTest(doc, { x: 300, y: 80 }, 0), 'stroke');
+  assert.equal(hitTest({ annotations: [{ ...brush, points: [{ x: 10, y: 80 }] }] }, { x: 10, y: 82 }, 0), 'stroke');
+  assert.equal(hitTest({ annotations: [{ ...brush, hidden: true }] }, { x: 150, y: 80 }, 0), null);
+  assert.equal(hitTest({ annotations: [{ ...brush, locked: true }] }, { x: 150, y: 80 }, 0), null);
+});
+
+test('brush chunk filtering matches a full stroke reference across short, long, zero-length and hidden strokes', () => {
+  let seed = 1559;
+  const rand = n => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed % n; };
+  function distance(point, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, squared = dx * dx + dy * dy;
+    const t = squared ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / squared)) : 0;
+    return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
+  }
+  const doc = { annotations: Array.from({ length: 14 }, (_, i) => {
+    const size = [1, 2, 63, 64, 65, 66, 129, 130, 500, 1000, 10000, 200, 300, 127][i];
+    let x = rand(1000), y = rand(1000);
+    const points = Array.from({ length: size }, () => {
+      x = Math.max(0, Math.min(16384, x + rand(41) - 20));
+      y = Math.max(0, Math.min(16384, y + rand(41) - 20));
+      return { x, y };
+    });
+    return { id: 'stroke-' + i, type: 'brush', x: 0, y: 0, width: 0, height: 0,
+      strokeWidth: 1 + rand(20), points, locked: i % 11 === 0, hidden: i % 13 === 0 };
+  }) };
+  const expected = (p, tolerance) => {
+    for (let i = doc.annotations.length - 1; i >= 0; i--) {
+      const row = doc.annotations[i];
+      if (row.hidden || row.locked) continue;
+      const radius = tolerance + row.strokeWidth / 2;
+      if (row.points.length === 1 && Math.hypot(p.x - row.points[0].x, p.y - row.points[0].y) <= radius) return row.id;
+      if (row.points.slice(1).some((b, index) => distance(p, row.points[index], b) <= radius)) return row.id;
+    }
+    return null;
+  };
+  for (let i = 0; i < 250; i++) {
+    const a = doc.annotations[rand(doc.annotations.length)], p = a.points[rand(a.points.length)], tolerance = rand(30) / 2;
+    const point = i % 3 === 0 ? { x: rand(16384), y: rand(16384) }
+      : { x: p.x + (i % 3 === 1 ? 0 : a.strokeWidth / 2 + tolerance), y: p.y };
+    assert.equal(hitTest(doc, point, tolerance), expected(point, tolerance), 'query ' + i);
+  }
+});

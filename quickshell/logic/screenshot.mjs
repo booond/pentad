@@ -432,7 +432,26 @@ function contains(annotation, point, tolerance) {
   const radius = tolerance + strokeWidth / 2;
   if (type === 'brush' && points.length) {
     if (points.length === 1) return Math.hypot(point.x - points[0].x, point.y - points[0].y) <= radius;
-    return points.slice(1).some((p, i) => distanceToSegment(point, points[i], p) <= radius);
+    // The points, not the annotation's rectangle, define the stroke extent.
+    // Cull long strokes in chunks, including the preceding point at every seam.
+    const chunk = 64;
+    for (let start = 1; start < points.length; start += chunk) {
+      const end = Math.min(points.length, start + chunk);
+      if (points.length > chunk) {
+        let left = points[start - 1].x, right = left, top = points[start - 1].y, bottom = top;
+        for (let i = start; i < end; i++) {
+          const p = points[i];
+          left = Math.min(left, p.x); right = Math.max(right, p.x);
+          top = Math.min(top, p.y); bottom = Math.max(bottom, p.y);
+        }
+        if (!mayHitBounds(left, right, top, bottom, point, radius, 0, 0)) continue;
+      }
+      for (let i = start; i < end; i++) {
+        const a = points[i - 1], b = points[i];
+        if (distanceToSegment(point, a, b) <= radius) return true;
+      }
+    }
+    return false;
   }
   if (isPath(type)) return mayHitPath(annotation, point, radius) && scanPath(annotation, point, radius).distance <= radius;
   if (type === 'brush') return false;
