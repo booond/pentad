@@ -44,8 +44,9 @@ QtObject {
     // The text the current results were ranked for.
     property string rankedQuery: ''
     readonly property var selectedResult: results[selectedIndex] || null
+    readonly property string catalogPreferredKey: Apps.catalogPreferenceKey(history)
     readonly property var catalog: Apps.indexApplications(DesktopEntries.applications.values,
-        history.pinned.concat(history.recent.map(item => item.id)))
+        JSON.parse(catalogPreferredKey))
     property var history: Dispatch.emptyHistory()
     // Only the visible nonempty search owns a derived metadata cache. Replacing
     // the catalog (even with the same length) or clearing/closing drops it.
@@ -353,6 +354,9 @@ QtObject {
         }
     }
     onCatalogChanged: if (visible) queryTimer.restart()
+    // History still changes ranking and the Home contents even when the
+    // preferred desktop ID set (and thus the catalog) stays the same.
+    onHistoryChanged: if (visible) queryTimer.restart()
     onSelectedIndexChanged: session.selected = selectedIndex
     onSelectedResultChanged: {
         if (page === 'launch-profiles' && selectedResult?.id !== launchApp || page === 'actions' && selectedResult?.id !== openMenuTarget) back();

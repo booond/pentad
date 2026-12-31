@@ -15,6 +15,20 @@ function preferredCopy(current, candidate, preferred) {
   return candidate.id < current.id ? candidate : current;
 }
 
+// Only membership of exact application IDs affects duplicate selection.
+// A primitive key lets the QML catalog ignore history counts, timestamps,
+// ordering and non-application launches, without retaining desktop objects.
+export function catalogPreferenceKey(history) {
+  const preferred = new Set();
+  for (const id of Array.isArray(history?.pinned) ? history.pinned : [])
+    if (typeof id === 'string' && id.startsWith('app-')) preferred.add(id);
+  for (const entry of Array.isArray(history?.recent) ? history.recent : []) {
+    const id = entry?.id;
+    if (typeof id === 'string' && id.startsWith('app-')) preferred.add(id);
+  }
+  return JSON.stringify(Array.from(preferred).sort());
+}
+
 export function indexApplications(entries, preferredIds = []) {
   const apps = [];
   const preferred = new Set(Array.isArray(preferredIds) ? preferredIds : []);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appWindow, appWindows, iconCandidates, indexApplications, resolveIcon } from '../../quickshell/logic/spotlight-apps.mjs';
+import { appWindow, appWindows, catalogPreferenceKey, iconCandidates, indexApplications, resolveIcon } from '../../quickshell/logic/spotlight-apps.mjs';
 import { createAppSearchCache, createAppsProvider, searchIndexedApps } from '../../quickshell/logic/spotlight-providers.mjs';
 import { parseHistory, rankResults } from '../../quickshell/logic/spotlight-dispatch.mjs';
 
@@ -186,4 +186,35 @@ test('app search cache admission stays bounded under unique and oversized fields
   assert.ok(stats.entries <= 2000 && stats.slots <= 24000 && stats.units <= 524288);
   apps[1999].keywords[0] = 'budget exhausted';
   assert.deepEqual(search('budget'), searchIndexedApps('budget', apps));
+});
+
+test('catalog preferences depend only on exact application ID membership', () => {
+  const a = { pinned: ['app-code.desktop', 'app-café.desktop', 'app-code.desktop'],
+    recent: [{ id: 'app-a.desktop', count: 3, used: 1 }, { id: 'cmd-test' }, { id: 'app-code.desktop' }] };
+  const b = { pinned: ['app-a.desktop'], recent: [{ id: 'app-café.desktop', count: 99, used: 100 },
+    { id: 'src-games-steam-730' }, { id: 'app-code.desktop', count: 50, used: 300 }] };
+  assert.equal(catalogPreferenceKey(a), catalogPreferenceKey(b));
+  assert.deepEqual(JSON.parse(catalogPreferenceKey(a)), ['app-a.desktop', 'app-café.desktop', 'app-code.desktop']);
+  assert.notEqual(catalogPreferenceKey(a), catalogPreferenceKey({ pinned: b.pinned, recent: b.recent.slice(1) }));
+  assert.equal(catalogPreferenceKey(null), '[]');
+  assert.equal(catalogPreferenceKey({pinned: [null, 12, 'source', 'APP-Case'], recent: [null, {id: 55}, {}]}), '[]');
+  assert.notEqual(catalogPreferenceKey({ pinned: ['app-a,b', 'app-c'] }), catalogPreferenceKey({ pinned: ['app-a', 'app-b,c'] }));
+  assert.deepEqual(JSON.parse(catalogPreferenceKey({ pinned: ['app-😀\n\0.desktop', 'app-__proto__', 'app-Case.desktop', 'app-case.desktop'] })),
+    ['app-Case.desktop', 'app-__proto__', 'app-case.desktop', 'app-😀\n\0.desktop']);
+});
+
+test('catalog preference key preserves duplicate selection for reordered and non-app history', () => {
+  const code = id => ({id, name:'Code - OSS', execString:'code-oss %F'});
+  const entries = [code('vscode'),code('com.visualstudio.code'),code('code-oss'),code('code'),
+    {id:'z',name:'Z',execString:'z'}, {id:'hidden',name:'Hidden',noDisplay:true}];
+  const histories = [
+    { pinned: [], recent: [] },
+    { pinned: ['app-vscode.desktop'], recent:[{id:'src-x'}, {id:'app-code.desktop'}] },
+    { pinned: ['app-code.desktop','app-vscode.desktop'], recent:[{id:'cmd-x'}] },
+    { pinned: [], recent:[{id:'app-com.visualstudio.code.desktop'}, {id:'file-/fixture'}] },
+    { pinned: ['app-z.desktop'], recent:[{id:'app-code-oss.desktop'}] },
+  ];
+  for (const history of histories)
+    assert.deepEqual(indexApplications(entries, JSON.parse(catalogPreferenceKey(history))),
+      indexApplications(entries, history.pinned.concat(history.recent.map(item=>item.id))));
 });
