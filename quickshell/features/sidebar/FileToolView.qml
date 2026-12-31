@@ -176,7 +176,8 @@ Item {
     }
     // Another surface asked for one of this tool's actions (Settings' "Marks on vertical videos").
     function takeRequestedAction() {
-        const requested = services.toolWorkspace && services.toolWorkspace.takeRequestedAction ? services.toolWorkspace.takeRequestedAction(toolId) : '';
+        const requested = services.toolWorkspace && services.toolWorkspace.takeRequestedAction ? services.toolWorkspace.takeRequestedAction(toolId, context?.outputId || '',
+            {actionId:root.actionId, files:root.files, result:root.result, jobId:root.jobId}) : '';
         if (requested && actions.some(item => item.id === requested)) selectAction(requested);
     }
     Connections {

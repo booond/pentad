@@ -87,7 +87,7 @@ async function run(layoutFallback, windowsEnabled = true) {
     Search, Sources, Dispatch, Intent, appSearchCache: null, Personalization, GameIdentity, steamRoutes:null, rankingHistory:Dispatch.emptyHistory(), aliasIndex: Personalization.compileAliasIndex([]), dedupCatalog: null, askDraftAvailable: false, console, query: text, visible: true, choosingWindowsFor: null,
     session: new Dispatch.LauncherSession(), dispatcher: Dispatch.createSearchDispatcher([]),
     services: { config: { documents: { spotlight: { layoutFallback } } }, desktop: { keyboardLayoutValue: keyboard(1) } },
-    windows: [window], windowsEnabled, catalog: [browser], commands: [], clipboard: [], emojiRecords: {}, emojiOptions: {},
+    windows: [window], windowsEnabled, catalog: [browser], commands: [], toolCommands: [], clipboard: [], emojiRecords: {}, emojiOptions: {},
     files: [], filesQuery: '', sources: [], sourceItems: {}, snippetItems: [], results: [], history: Dispatch.emptyHistory(),
     selectedIndex: 0, rankedQuery: '', tr: (source, args) => args?.query || source,
     findFiles: q => calls.push(['files', q]), askSources: q => calls.push(['sources', q]),

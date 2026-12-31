@@ -1,5 +1,6 @@
 // Local, bounded personalization for launch candidates. No launch or persistent state here.
 import { desktopSteamKey, sourceSteamKey } from './spotlight-game-identity.mjs';
+import { validToolCommand } from './spotlight-tool-commands.mjs';
 const MAX_ALIASES = 200;
 const RESERVED = new Set(['cb', 'game', 'ssh', 'code', 'tmux', 'notes', 'shot', 'snip', 'ask']);
 const aliasText = value => typeof value === 'string' ? value.normalize('NFKC').trim().toLowerCase() : '';
@@ -56,7 +57,7 @@ export function parseLaunchAliases(value) {
 export function targetKey(target) { return target ? target.kind + ':' + target.id : ''; }
 export function safeAliasCommand(command) {
   return !!aliasTarget({ kind: 'command', id: command?.id })
-    && ['settings', 'mode', 'bar'].includes(command?.run?.kind);
+    && (['settings', 'mode', 'bar'].includes(command?.run?.kind) || validToolCommand(command));
 }
 
 // Compile only local config and reserved source keywords. Legacy appAliases remain readable.

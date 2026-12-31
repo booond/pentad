@@ -86,7 +86,7 @@ async function serviceRun(query,desktop,rawHistory=history,weekly=null){
  const aliases=[{alias:'кс',id:app},{alias:'cs2',id:app}];
  const ctx=vm.createContext({Search,Sources,Dispatch,Intent,appSearchCache:null,Personalization,GameIdentity,steamRoutes,rankingHistory,aliasIndex:Personalization.compileAliasIndex(aliases),dedupCatalog,console,query,visible:true,choosingWindowsFor:null,askDraftAvailable:false,
    session:new Dispatch.LauncherSession(),dispatcher:Dispatch.createSearchDispatcher([]),services:{config:{documents:{spotlight:{appAliases:aliases}}},desktop:{}},
-   catalog,windows:[],windowsEnabled:false,commands:[],clipboard:[],emojiRecords:{},emojiOptions:{},files:[],filesQuery:'',
+   catalog,windows:[],windowsEnabled:false,toolCommands:[],commands:[],clipboard:[],emojiRecords:{},emojiOptions:{},files:[],filesQuery:'',
    sources:[games],sourceItems:{games:items},sourceAnswered:{},snippetItems:[],results:[],history:rawHistory,selectedIndex:0,rankedQuery:'',tr:(source)=>source});
  ctx.session.open();vm.runInContext(body+'\naccept(session.token());',ctx);await new Promise(r=>setImmediate(r));return ctx.results;
 }

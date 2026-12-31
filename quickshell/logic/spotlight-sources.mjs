@@ -8,7 +8,7 @@ import { usageRanking } from './spotlight-dispatch.mjs';
 import { safeAliasCommand } from './spotlight-personalization.mjs';
 import { sourceSteamKey, pairedDesktop } from './spotlight-game-identity.mjs';
 import { isGameTool } from './game-identification.mjs';
-import { fuzzyScore, compileFuzzyScorer, searchIndexedApps, compileLayoutMatcher, localMatchOrder } from './spotlight-providers.mjs';
+import { fuzzyScore, compileFuzzyScorer, searchIndexedApps, compileLayoutMatcher, localMatchOrder, wordStartScore } from './spotlight-providers.mjs';
 
 const MAX_QUERY = 256;
 const MAX_SOURCE_ITEMS = 500;
@@ -482,7 +482,7 @@ function commandResult(command, score) {
   return {
     id: command.id, category: 'command', title: command.title, subtitle: command.subtitle || '',
     icon: command.icon, score, run: command.run,
-    actions: [action('run-command', 'Run', 'Enter', command.run)],
+    actions: [action('run-command', command.run?.kind === 'tool-setup' ? 'Open' : 'Run', 'Enter', command.run)],
     preview: { type: 'command', content: command.title, metadata: {} },
   };
 }
@@ -541,6 +541,40 @@ export function createAliasCommandsProvider(commands, aliases) {
       }
       return Promise.resolve(rows);
     },
+  };
+}
+
+// Ordinary Spotlight search only offers high-confidence name/word starts. The
+// command palette still provides fuzzy recall, and exact user aliases keep their
+// existing provider/priority. Use the same command score and result shape.
+export function createGlobalToolCommandsProvider(commands, aliases) {
+  return {
+    id:'tool-commands', category:'command',
+    matches:query => query.trim().length >= 2 && detectIntent(query).mode === 'all',
+    search(query, signal) {
+      if (signal?.aborted) return Promise.resolve([]);
+      const clean = query.trim().slice(0, MAX_QUERY);
+      if (clean.length < 2 || detectIntent(clean).mode !== 'all') return Promise.resolve([]);
+      const scorer = compileFuzzyScorer(clean), words = clean.split(/\s+/);
+      const rows = [];
+      for (const command of commands) {
+        if (aliases?.has(command.id) || !Array.isArray(command.globalTerms)) continue;
+        const starts = (word,terms) => terms.some(term=>wordStartScore(word,term)>0);
+        const operation = command.actionTerms;
+        // A bare tool name must not flood search with every operation. Mixed
+        // terms can describe an operation and its tool in either word order.
+        if (operation && !words.some(word=>word.length >= 2 && starts(word,operation))) continue;
+        const phraseMatch = starts(clean,command.globalTerms);
+        const allWordsMatch = operation && words.length > 1
+          && words.every(word=>starts(word,operation) || starts(word,command.toolTerms || []));
+        if (!phraseMatch && !allWordsMatch) continue;
+        const exactIdentity = command.identityTerms?.some(term=>wordStartScore(clean,term)===100);
+        const score = Math.max(commandScore(scorer,command),exactIdentity ? 100 : allWordsMatch ? 50 : 0);
+        rows.push(commandResult(command,score));
+      }
+      rows.sort((a,b)=>b.score-a.score || a.title.localeCompare(b.title));
+      return Promise.resolve(rows.slice(0,6));
+    }
   };
 }
 

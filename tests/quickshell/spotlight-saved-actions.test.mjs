@@ -75,7 +75,7 @@ async function search(query,desktop=true,extra=[]){
  const ctx=vm.createContext({Search,Sources,Dispatch,Intent,appSearchCache:null,Personalization:Model,GameIdentity,Saved,steamRoutes,rankingHistory:history,
  aliasIndex:Model.compileAliasIndex([],extra.map(s=>s.keyword),aliases),savedActionIndex:compile(saved,catalog),dedupCatalog:null,console,query,visible:true,
  choosingWindowsFor:null,askDraftAvailable:false,session:new Dispatch.LauncherSession(),dispatcher:Dispatch.createSearchDispatcher([]),
- services:{config:{documents:{spotlight:{savedActions:saved}}},desktop:{}},catalog,windows:[],windowsEnabled:false,commands,
+ services:{config:{documents:{spotlight:{savedActions:saved}}},desktop:{}},catalog,windows:[],windowsEnabled:false,toolCommands:[],commands,
  clipboard:[],emojiRecords:{},emojiOptions:{},files:[],filesQuery:'',sources:[source,...extra],sourceItems:{games},sourceAnswered:{},
  snippetItems:[],results:[],history,selectedIndex:0,rankedQuery:'',tr:x=>x});
  ctx.session.open();vm.runInContext(extract('accept')+'\n'+extract('settleQuery')+'\naccept(session.token());',ctx);

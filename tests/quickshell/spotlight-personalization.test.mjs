@@ -63,7 +63,7 @@ async function serviceRun(query, extraSources=[]){
   const ctx=vm.createContext({Search,Sources,Dispatch,Intent,appSearchCache:null,Personalization,GameIdentity,steamRoutes,rankingHistory,aliasIndex,dedupCatalog,console,query,visible:true,choosingWindowsFor:null,askDraftAvailable:false,
     session:new Dispatch.LauncherSession(),dispatcher:Dispatch.createSearchDispatcher([]),
     services:{config:{documents:{spotlight:{appAliases:aliases}}},desktop:{}},windows:[],windowsEnabled:false,
-    catalog:[calendar,cs],commands:[],clipboard:[],emojiRecords:{},emojiOptions:{},files:[],filesQuery:'',
+    catalog:[calendar,cs],commands:[],toolCommands:[],clipboard:[],emojiRecords:{},emojiOptions:{},files:[],filesQuery:'',
     sources:[game,...extraSources],sourceItems:{games:items},sourceAnswered:{},snippetItems:[],results:[],history,
     selectedIndex:0,rankedQuery:'',tr:(source)=>source});
   ctx.session.open();vm.runInContext(body+'\naccept(session.token());',ctx);await new Promise(r=>setImmediate(r));return ctx.results;

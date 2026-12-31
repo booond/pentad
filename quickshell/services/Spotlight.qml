@@ -22,6 +22,7 @@ import './bar-action-effects.mjs' as BarEffects
 import '../logic/workspaces.mjs' as Workspaces
 import '../logic/spotlight-contributions.mjs' as ContributionLogic
 import '../logic/spotlight-file-actions.mjs' as FileActions
+import '../logic/spotlight-tool-commands.mjs' as ToolCommands
 
 QtObject {
     id: root
@@ -225,9 +226,12 @@ QtObject {
     property var sourceListed: ({})
     // For query sources: the typed text their items in sourceItems answer.
     property var sourceAnswered: ({})
+    readonly property var toolCommands: !services.preview && !services.safeMode && services.toolWorkspace && services.plugins
+        ? ToolCommands.toolCommands(services.plugins.catalog, (source,args) => tr(source,args)) : []
+    onToolCommandsChanged: if (visible && !choosingWindowsFor) queryTimer.restart()
     readonly property var commands: Sources.shellCommands({ pages: SettingsCatalog.pages, tools: BarTools.barTools,
         modes: services.modes ? services.modes.items.map(mode => Object.assign({}, mode, { name: services.modes.nameOf(mode) })) : [],
-        text: (source, args) => tr(source, args) })
+        text: (source, args) => tr(source, args) }).concat(toolCommands)
     readonly property bool windowsEnabled: services.config.documents.spotlight?.windows !== false
     // pentad-find, the live file index; false once it turned out not to be installed.
     property bool fileIndexAvailable: services.config.documents.spotlight?.fileIndex !== false
@@ -739,6 +743,7 @@ QtObject {
         providers.push(Search.createAssistantDraftProvider(askDraftAvailable, (source, args) => tr(source, args)));
         providers.push(Sources.createCommandsProvider(commands, (source, args) => tr(source, args)));
         if (ordinary && Array.from(aliasIds.keys()).some(id => id.startsWith('cmd-'))) providers.push(Sources.createAliasCommandsProvider(commands, aliasIds));
+        if (ordinary && toolCommands.length) providers.push(Sources.createGlobalToolCommandsProvider(toolCommands, aliasIds));
         if (windowsEnabled) providers.push(Sources.createWindowsProvider(windows, catalog, layoutQueries));
         for (const source of sources) if (sourceItems[source.id]?.length) {
             let items = sourceItems[source.id];
@@ -1018,7 +1023,7 @@ QtObject {
     function primaryLabel(result) {
         if (result?.category === 'app' && appWindowsFor(result).length > 1) return tr('Choose a window');
         if (result?.category === 'window' || appWindowFor(result)) return tr('Switch to');
-        if (result?.category === 'command') return tr('Run');
+        if (result?.category === 'command') return tr(result.run?.kind === 'tool-setup' ? 'Open' : 'Run');
         if (result?.category === 'filter' || result?.category === 'assistant') return result.actions[0].label;
         if (result?.category === 'source') return tr(result.actions[0]?.label || 'Open');
         return result?.category === 'app' || result?.category === 'file' ? tr('Open')
@@ -1130,13 +1135,17 @@ QtObject {
             return activateApp(app, false);
         }
         const output = outputName;
+        if (route.kind === 'command' && route.data.run?.kind === 'tool-setup' && !canToolSetup(route.data)) return false;
         return handOff(() => {
             const fresh = currentSaved(result);
             if (!fresh || fresh.route.kind !== route.kind) return;
             if (route.kind === 'url') {
                 // Use the existing Qt desktop URI handler, not a shell or a new process.
                 if (!Qt.openUrlExternally(fresh.route.data)) reportFailure({ok:false,reason:'unavailable'});
-            } else if (route.kind === 'command') runCommand(fresh.route.data.run, output);
+            } else if (route.kind === 'command') {
+                if (fresh.route.data.run?.kind === 'tool-setup') runToolSetup(fresh.route.data, output);
+                else runCommand(fresh.route.data.run, output);
+            }
             else if (route.kind === 'game') {
                 const source = sources.find(item => item.id === 'games');
                 if (!source) return;
@@ -1282,6 +1291,12 @@ QtObject {
         const entry = result.actions[actionIndex]?.data;
         if (!entry) return false;
         const output = outputName;
+        if (result.category === 'command' && (entry.kind === 'tool-setup' || String(result.id || '').startsWith('cmd-tool-'))) {
+            if (actionIndex !== 0 || !visible || query !== rankedQuery || selectedResult?.id !== result.id
+                    || !canToolSetup({id:result.id,run:entry})) return false;
+            const candidate = {id:result.id,run:entry};
+            return handOff(() => { if (runToolSetup(candidate, output)) remember(result); });
+        }
         const steam = result.category === 'source' && GameIdentity.verifiedSteamResult(result);
         // Only a successful primary Steam source launch contributes to its ranking signal.
         // Old counts remain unchanged; secondary actions (folder/store) are not game launches.
@@ -1306,6 +1321,22 @@ QtObject {
             });
         } else if (entry.kind === 'copy') request({ operation: 'copy-text', text: entry.text }, reportFailure);
         return true;
+    }
+    function canToolSetup(command) {
+        const run = ToolCommands.resolveToolCommand(services.plugins?.catalog, command);
+        if (!run || !services.toolWorkspace || !services.popups
+                || !services.toolWorkspace.canRequestToolSetup(run.toolId, run.actionId)) {
+            error = tr('Tool setup is unavailable. Open the tool to keep your current draft.');
+            return false;
+        }
+        return true;
+    }
+    function runToolSetup(command, output) {
+        if (services.preview || services.safeMode) return false;
+        const run = ToolCommands.resolveToolCommand(services.plugins?.catalog, command);
+        if (!run || !services.toolWorkspace || !services.popups
+                || !services.toolWorkspace.canRequestToolSetup(run.toolId, run.actionId)) return false;
+        return services.popups.open('left', output) && services.toolWorkspace.requestToolSetup(run.toolId, run.actionId, output);
     }
     function reportFailure(reply) {
         if (!reply.ok) console.warn('Spotlight: the action did not start (' + (reply.message || reply.reason) + ')');
