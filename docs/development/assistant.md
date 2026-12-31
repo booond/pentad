@@ -44,6 +44,7 @@ The model never touches the system. It answers with a JSON envelope that names a
 | `change` | runs at once through the config store, is journaled and can be undone | `settings.set` |
 | `confirm` | waits for a click on a card the shell builds from the action, never from the model's words | `process.stop`, `session.reboot` |
 
+- Settings discovery matches English and the active interface catalog (labels, options and search keywords). A lazy per-broker metadata index is replaced on catalog changes and reads current values only when queried. The model still receives the original setting keys, English labels and typed values; custom translations do not become model instructions.
 - Anything outside the registry (a shell, files, the network, keys) does not exist for the model. `models` and the assistant's own settings are out of its reach, and settings that weaken a protection (`guardedSettings`) always wait for a click.
 - Text from outside the conversation (process names, a file, a notification) taints the conversation for good; after that every change waits for a click.
 - At most 6 actions per answer, 4 rounds per question, and 20 changes per conversation in 10 minutes; past that every change waits.

@@ -70,6 +70,7 @@ QtObject {
         journal: container.changeJournal
         settingsController: container.settings
         toolRunner: container.assistantToolRunner
+        settingsCatalog: container.i18n.catalog
         localize: function(source, args) { return container.text(source, args); }
     }
     readonly property Tray tray: Tray { services: container }
