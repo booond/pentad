@@ -338,3 +338,48 @@ test('layer badges survive moves, rename, delete, undo and a later same-kind mar
   assert.equal(layerBadgeNumber(find(undo(removed),'c'),later),3);
   assert.equal(layerBadgeNumber(find(newDoc,'d'),layerBadgeState(newDoc)),2,'another capture has its own numbering');
 });
+
+test('path hit filter includes Catmull-Rom overshoot, reversed endpoints and stroke tolerance', () => {
+  const doc = addAnnotation(createDocument(400, 400), annotation('overshoot', {
+    type: 'arrow', x: 40, y: 40, width: 120, height: 0,
+    points: [{ x: 80, y: 140 }, { x: 120, y: 140 }], strokeWidth: 2,
+  }));
+  const path = doc.annotations[0];
+  const crest = segmentPoint(pathSegments(path)[1], 0.5);
+  assert.ok(crest.y > 140, 'a curve can extend beyond every anchor');
+  assert.equal(hitTest(doc, crest, 0), 'overshoot');
+  assert.equal(hitTest(doc, { x: crest.x, y: crest.y + 0.99 }, 0), 'overshoot');
+  assert.equal(hitTest(doc, { x: 380, y: 380 }, 1), null);
+  const reverse = addAnnotation(doc, annotation('reverse', {
+    type: 'line', x: 350, y: 350, width: -250, height: -300, points: [], strokeWidth: 4,
+  }));
+  assert.equal(hitTest(reverse, { x: 350, y: 350 }, 0), 'reverse');
+  assert.equal(hitTest(reverse, { x: 100, y: 50 }, 0), 'reverse');
+  assert.equal(hitTest(updateAnnotation(reverse, 'reverse', { hidden: true }), crest, 0), 'overshoot');
+});
+
+test('path hit filter agrees with the exact flattened test for mixed bounds, z-order and edge points', () => {
+  let seed = 937;
+  const rand = n => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed % n; };
+  const doc = createDocument(16384, 4096);
+  doc.annotations = Array.from({ length: 60 }, (_, i) => {
+    const x = rand(doc.width), y = rand(doc.height), endX = rand(doc.width), endY = rand(doc.height);
+    return { id: 'path-' + i, type: i % 2 ? 'line' : 'arrow', x, y, width: endX - x, height: endY - y,
+      points: Array.from({ length: rand(MAX_BEND_POINTS + 1) }, () => ({ x: rand(doc.width), y: rand(doc.height) })),
+      strokeWidth: 1 + rand(100), hidden: i % 11 === 0, locked: i % 13 === 0 };
+  });
+  const expected = (point, tolerance) => {
+    for (let i = doc.annotations.length - 1; i >= 0; i--) {
+      const row = doc.annotations[i];
+      if (!row.hidden && !row.locked && nearestOnPath(row, point).distance <= tolerance + row.strokeWidth / 2) return row.id;
+    }
+    return null;
+  };
+  for (let i = 0; i < 250; i++) {
+    const row = doc.annotations[rand(doc.annotations.length)], segments = pathSegments(row), seg = segments[rand(segments.length)];
+    const at = segmentPoint(seg, rand(17) / 16), tolerance = rand(100) / 20;
+    const point = i % 3 === 0 ? { x: rand(doc.width), y: rand(doc.height) }
+      : { x: at.x + (i % 3 === 1 ? 0 : row.strokeWidth / 2 + tolerance), y: at.y };
+    assert.equal(hitTest(doc,point,tolerance), expected(point,tolerance), 'query ' + i);
+  }
+});

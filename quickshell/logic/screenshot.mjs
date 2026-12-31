@@ -384,6 +384,28 @@ function distanceToSegment(point, a, b) {
   return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
 }
 
+// A Catmull-Rom cubic's controls stay within one sixth of the anchor range
+// past its bounds. The cubic and its flattened chords stay in that hull.
+// A generous numerical margin keeps the existing exact hit check authoritative
+// at the boundary, including curves that overshoot their bend points.
+function mayHitPath(annotation, point, radius) {
+  const endX = annotation.x + annotation.width, endY = annotation.y + annotation.height;
+  let left = Math.min(annotation.x, endX), right = Math.max(annotation.x, endX);
+  let top = Math.min(annotation.y, endY), bottom = Math.max(annotation.y, endY);
+  const points = annotation.points || [];
+  for (let i = 0; i < points.length; i++) {
+    left = Math.min(left, points[i].x); right = Math.max(right, points[i].x);
+    top = Math.min(top, points[i].y); bottom = Math.max(bottom, points[i].y);
+  }
+  const magnitude = Math.max(Math.abs(left), Math.abs(right), Math.abs(top), Math.abs(bottom),
+    Math.abs(point.x), Math.abs(point.y), Math.abs(radius));
+  const margin = 1e-6 + magnitude * Number.EPSILON * 16;
+  const padX = radius + (right - left) / 6 + margin;
+  const padY = radius + (bottom - top) / 6 + margin;
+  return !(point.x < left - padX || point.x > right + padX
+    || point.y < top - padY || point.y > bottom + padY);
+}
+
 function contains(annotation, point, tolerance) {
   const { x, y, width, height, type, points, strokeWidth } = annotation;
   const radius = tolerance + strokeWidth / 2;
@@ -391,7 +413,7 @@ function contains(annotation, point, tolerance) {
     if (points.length === 1) return Math.hypot(point.x - points[0].x, point.y - points[0].y) <= radius;
     return points.slice(1).some((p, i) => distanceToSegment(point, points[i], p) <= radius);
   }
-  if (isPath(type)) return nearestOnPath(annotation, point).distance <= radius;
+  if (isPath(type)) return mayHitPath(annotation, point, radius) && nearestOnPath(annotation, point).distance <= radius;
   if (type === 'brush') return false;
   if (type === 'ellipse') {
     if (!width || !height) return Math.hypot(point.x - x, point.y - y) <= radius;
