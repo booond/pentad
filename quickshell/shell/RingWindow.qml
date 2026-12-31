@@ -88,19 +88,35 @@ PanelWindow {
     }
     onWidthChanged: reposition()
     onHeightChanged: reposition()
-    function point(x, y) {
+    function point(x, y, dropping) {
         if (!window.placed)
             window.place(x, y);
         if (x !== window.origin.x || y !== window.origin.y)
             window.interacted = true;
-        if (window.fired)
-            return;
-        if (!window.armed) {
-            if (Math.abs(x - window.origin.x) + Math.abs(y - window.origin.y) < 12)
-                return;
-            window.armed = true;
+        const previous = window.choice;
+        let next = previous;
+        if (!window.fired) {
+            if (!window.armed && !(Math.abs(x - window.origin.x) + Math.abs(y - window.origin.y) < 12))
+                window.armed = true;
+            if (window.armed)
+                next = Ring.pick((x - window.centre.x) / window.geometryScale, (y - window.centre.y) / window.geometryScale, window.slots, next.group);
         }
-        window.choice = Ring.pick((x - window.centre.x) / window.geometryScale, (y - window.centre.y) / window.geometryScale, window.slots, window.choice.group);
+        // A drop must land inside the visible sector. Resolve its final choice before
+        // publishing, avoiding a transient highlight outside the ring.
+        let item = null;
+        if (dropping) {
+            item = Drops.dropTarget(next, window.slots, (x - window.centre.x) / window.geometryScale, (y - window.centre.y) / window.geometryScale);
+            if (!item && next.group < 0)
+                next = {
+                    slot: -1,
+                    sub: -1,
+                    group: -1
+                };
+        }
+        // As in the standalone Ring, only a distinct place/subpiece/group changes the view.
+        if (next.slot !== previous.slot || next.sub !== previous.sub || next.group !== previous.group)
+            window.choice = next;
+        return item;
     }
     function fire(item) {
         window.interacted = true;
@@ -259,11 +275,7 @@ PanelWindow {
         window.targetAt(drag);
     }
     function targetAt(drag) {
-        window.point(drag.x, drag.y);
-        const item = Drops.dropTarget(window.choice, window.slots, (drag.x - window.centre.x) / window.geometryScale, (drag.y - window.centre.y) / window.geometryScale);
-        if (!item && window.choice.group < 0)
-            window.choice = { slot: -1, sub: -1, group: -1 };
-        return item;
+        return window.point(drag.x, drag.y, true);
     }
     function receiveDrop(drop, item) {
         if (!item || !window.ring.writable || window.fired || !(drop.supportedActions & Qt.CopyAction))
@@ -345,9 +357,9 @@ PanelWindow {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.AllButtons
-        onEntered: window.point(mouseX, mouseY)
+        onEntered: window.point(mouseX, mouseY, false)
         onPositionChanged: function (mouse) {
-            window.point(mouse.x, mouse.y);
+            window.point(mouse.x, mouse.y, false);
         }
         onPressed: function (mouse) {
             if (!window.placed)
@@ -359,7 +371,7 @@ PanelWindow {
                 window.ring.close();
                 return;
             }
-            window.point(mouse.x, mouse.y);
+            window.point(mouse.x, mouse.y, false);
             const item = Ring.chosen(window.choice, window.slots);
             if (item)
                 window.fire(item);
