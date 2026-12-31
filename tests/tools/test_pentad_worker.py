@@ -444,6 +444,53 @@ class OcrTests(WorkerTestCase):
 
 
 class OtherOpTests(WorkerTestCase):
+    def test_resident_file_input_matches_reader_and_does_not_cache(self):
+        from tools.pentad_read_input import read_input_result
+        text_path = self.root / 'дані %20.txt'
+        text_path.write_text('fixture \u0404\n', encoding='utf-8')
+        picture = self.image('local.png', 'synthetic')  # reference, not inline
+        payload = {'uris': [uri(text_path), uri(picture)], 'maxBytes': 512 * 1024}
+        process = self.start()
+        self.assertIn('file.input', process.call(10, 'worker.stats')['value']['ops'])
+        for ident in (1, 2):
+            expected = read_input_result(payload)
+            result = process.call(ident, 'file.input', payload)
+            self.assertEqual(result, {'ok': True, 'value': expected, 'cached': False})
+            text_path.write_text('changed '+str(ident), encoding='utf-8')
+        bad = {'uris': ['https://example.test/a.txt'], 'maxBytes': 1024}
+        self.assertEqual(process.call(3, 'file.input', bad)['value'], read_input_result(bad))
+        self.assertFalse(process.call(4, 'file.input', {**payload,'maxBytes': 524289})['ok'])
+        stats = process.call(5, 'worker.stats')['value']
+        self.assertEqual(stats['cached'],0)
+        self.assertEqual(stats['cache']['entries'],0)
+        self.assertEqual(process.close(),0)
+
+    def test_resident_file_input_cancel_races_are_terminal_only_once(self):
+        path = self.root / 'reader.txt'
+        path.write_text('fixture' * 32768, encoding='utf-8')
+        process = self.start()
+        for ident in range(1,21):
+            process.request(ident, 'file.input', {'uris': [uri(path)], 'maxBytes': 524288})
+            process.send({'type': 'cancel', 'id': ident})
+        for ident in range(1,21):
+            result = process.result(ident)
+            self.assertTrue(result['ok'] or result['reason'] == 'cancelled')
+        self.assertTrue(process.call(100, 'worker.stats')['ok'])
+        self.assertEqual(process.close(),0)
+        self.assertEqual(process.results_by_id(),{ident:1 for ident in list(range(1,21))+[100]})
+
+    def test_resident_file_input_explicit_oversized_frame_refusal(self):
+        from tools.pentad_read_input import read_input_result
+        path = self.root / 'escaped.txt';path.write_bytes(b'\x01' * 524288)
+        payload = {'uris': [uri(path)], 'maxBytes': 524288}
+        self.assertEqual(len(read_input_result(payload)['items'][0]['value']),524288)
+        process = self.start()
+        result = process.call(1, 'file.input', payload)
+        self.assertEqual(result, {'ok': True, 'value': {'fallback': 'reader-size'}, 'cached': False})
+        self.assertTrue(process.call(2, 'worker.stats')['ok'])
+        self.assertEqual(process.close(),0)
+        self.assertEqual(process.results_by_id(),{1:1,2:1})
+
     def test_barcode_codes_with_types_and_none_found(self):
         process = self.start()
         picture = self.image('- Київ.png', 'qr')

@@ -21,6 +21,7 @@ The QML engine is single-threaded: a model call, an OCR run or a large file read
 | `quickshell/services/Worker.qml` | Owns the `Process`, the hello timer, the restart timer and the idle timer. `services.worker` on the shared container, for built-in services only: widget views and controllers are not given it. |
 | `quickshell/services/Capabilities.qml` | The capability service: binds widgets to manifests (`attach`/`detach`, host only) and sends capability calls. Policy lives in `quickshell/logic/capabilities.mjs`. |
 | `quickshell/plugins/WidgetServices.qml`, `CapabilityFacade.qml` | What a widget receives as `services` and `services.capabilities`: for a built-in widget the container without the worker, for an external one only the documented services (`quickshell/logic/widget-services.mjs`), and the capability service fixed to that widget's instance (`quickshell/logic/capability-port.mjs`). |
+| `quickshell/services/FileInput.qml` | Requests optional `file.input` only from a ready, idle worker. Cold/busy/old workers or a bounded frame refusal use the same one-shot reader. Selected content is never cached. |
 | `quickshell/services/FileTools.qml` | Sends `file.run` to the worker; only a client-proven pre-dispatch failure may select the one-shot helper. Never replay a sent request. |
 | `quickshell/logic/models.mjs` | The `models` document and role resolution. |
 
@@ -64,6 +65,7 @@ worker -> host  {"type":"result","id":7,"result":{"ok":false,"reason":"timeout",
 
 | Op | Payload | Value |
 | --- | --- | --- |
+| `file.input` (optional, host-only) | `{ uris, maxBytes }`, at most 512 KiB inline plus existing request/frame limits | reader result `{ ok, items? ,reason? }` or explicit `{ fallback: "reader-size" or "reader-unavailable" }`. No cache; same one-shot reader. |
 | `file.run` | exactly a `pentad_file_tool.py` job object | that helper's success object |
 | `image.ocr` | `{ uri, language?, psm?, filterInstalled? }` | `{ text }` |
 | `image.barcode` | `{ uri }` | `{ codes: [{ type, text, bounds? }], binaryCodes? }` |

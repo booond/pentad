@@ -821,9 +821,38 @@ def op_file_run(payload, ctx):
         return ok(file_tool.dispatch(payload))
 
 
+def op_file_input(payload, ctx):
+    """Host-only, read-only local input. No bytes enter the result cache."""
+    limit = payload.get('maxBytes')
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 512 * 1024:
+        return failure('invalid-input', 'Resident file reader input limit exceeded')
+    if len(encode(payload)) - 1 > 512 * 1024:
+        return failure('invalid-input', 'Input request is too large')
+    try:
+        from pentad_read_input import read_input_result
+    except ImportError:
+        # A partial/older helper installation does not start a read.
+        return ok({'fallback': 'reader-unavailable'})
+    try:
+        value = read_input_result(payload, ctx.check)
+    except Exception as error:
+        # Do not log local paths or selected text from unexpected reader failures.
+        log(f'file.input failed: {type(error).__name__}')
+        return failure('io', 'Local file reader failed.')
+    ctx.check()
+    result = ok(value)
+    # A legitimate text selection or escaped metadata can exceed the JSON-line
+    # frame even when its byte budget is valid. Do not truncate or emit it;
+    # the active client may choose its original one-shot reader once.
+    if len(encode({'type': 'result', 'id': ctx.request_id, 'result': result})) > MAX_RESULT_LINE:
+        return ok({'fallback': 'reader-size'})
+    return result
+
+
 def builtin_ops(server):
     return {
         'file.run': op_file_run,
+        'file.input': op_file_input,
         'image.ocr': op_image_ocr,
         'image.barcode': op_image_barcode,
         'pdf.text': op_pdf_text,

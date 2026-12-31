@@ -487,6 +487,7 @@ QtObject {
     readonly property ToolWorkspace toolWorkspace: ToolWorkspace {}
     readonly property FileInput fileInput: FileInput {
         helperPath: container.config.helperPath.replace(/pentad-files\.py$/, 'pentad_read_input.py')
+        worker: container.worker
     }
     // One resident helper for OCR, file, model and secret jobs; started on first use.
     readonly property Worker worker: Worker {
