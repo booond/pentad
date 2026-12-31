@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appWindow, appWindows, catalogPreferenceKey, iconCandidates, indexApplications, resolveIcon } from '../../quickshell/logic/spotlight-apps.mjs';
+import { appWindow, appWindows, catalogPreferenceKey, iconCandidates, indexApplications, prepareApplicationCatalog, resolveIcon } from '../../quickshell/logic/spotlight-apps.mjs';
 import { createAppSearchCache, createAppsProvider, searchIndexedApps } from '../../quickshell/logic/spotlight-providers.mjs';
 import { parseHistory, rankResults } from '../../quickshell/logic/spotlight-dispatch.mjs';
 
@@ -217,4 +217,47 @@ test('catalog preference key preserves duplicate selection for reordered and non
   for (const history of histories)
     assert.deepEqual(indexApplications(entries, JSON.parse(catalogPreferenceKey(history))),
       indexApplications(entries, history.pinned.concat(history.recent.map(item=>item.id))));
+});
+
+test('prepared catalog ignores history IDs outside actual duplicate groups', () => {
+  const entries = [
+    {id:'code-oss',name:'Code - OSS',execString:'code-oss %F',keywords:['editor'],categories:['Utility']},
+    {id:'vscode',name:' code - oss ',execString:' code-oss %U ',keywords:['code']},
+    {id:'separate',name:'Code - OSS',execString:'code-oss --new-window %F'},
+    {id:'unique',name:'Unique',execString:'unique'},
+    {id:'unique',name:'Hidden duplicate ID',execString:'code-oss'},
+    {id:'hidden',name:'Code - OSS',execString:'code-oss',noDisplay:true},
+    {id:'empty',name:'No Exec',execString:''}, {id:'collider',name:'id',execString:'empty.desktop'},
+  ];
+  const plan=prepareApplicationCatalog(entries);
+  assert.equal(plan.prepared,true);
+  const unique={pinned:['app-unique.desktop','app-separate.desktop','app-hidden.desktop','app-missing.desktop'],recent:[{id:'cmd-test'}]};
+  assert.equal(plan.preferenceKey(unique),'[]');
+  for(const id of ['app-code-oss.desktop','app-vscode.desktop','app-empty.desktop','app-collider.desktop']) {
+    const history={pinned:[id],recent:[]};
+    assert.deepEqual(JSON.parse(plan.preferenceKey(history)),[id]);
+    assert.deepEqual(plan.resolve(JSON.parse(plan.preferenceKey(history))),indexApplications(entries,[id]));
+  }
+  const both={pinned:['app-code-oss.desktop','app-vscode.desktop'],recent:[{id:'app-unique.desktop'}]};
+  const key=plan.preferenceKey(both), before=indexApplications(entries,JSON.parse(key));
+  const delivered=plan.resolve(JSON.parse(key));assert.deepEqual(delivered,before);
+  delivered[0].name='changed';delivered[0].keywords.push('changed');delivered[0].categories.push('changed');delivered.reverse();
+  assert.deepEqual(plan.resolve(JSON.parse(key)),before,'published rows and child arrays are detached');
+  entries[0].name='Native rename';
+  assert.deepEqual(plan.resolve(JSON.parse(key)),before,'snapshot owns plain source copies');
+  const next=prepareApplicationCatalog(entries);
+  assert.deepEqual(next.resolve(JSON.parse(next.preferenceKey(both))),indexApplications(entries,both.pinned));
+});
+test('prepared catalog falls back when extra retained metadata exceeds either budget', () => {
+  for(const entries of [
+    [{id:'big',name:'Big',comment:'x'.repeat(1048577)}],
+    Array.from({length:400},(_,i)=>({id:'fixture-'+i,name:'Fixture '+i,keywords:Array(100).fill(''),categories:['']})),
+  ]) {
+    const plan=prepareApplicationCatalog(entries);
+    assert.equal(plan.prepared,false);
+    const history={pinned:['app-fixture-1.desktop','app-missing.desktop'],recent:[]};
+    assert.equal(plan.preferenceKey(history),catalogPreferenceKey(history));
+    assert.equal(plan.resolve,undefined);
+    assert.deepEqual(indexApplications(entries,JSON.parse(plan.preferenceKey(history))),indexApplications(entries,history.pinned));
+  }
 });

@@ -5,6 +5,7 @@ import { fileUri } from './local-file-uri.mjs';
 const launchKey = app => app.name.trim().toLowerCase() + '\n'
   + app.exec.replace(/%[a-zA-Z%]/g, ' ').trim().replace(/\s+/g, ' ');
 const program = exec => (exec.trim().split(/\s+/)[0] || '').split('/').pop();
+const applicationKey = app => app.exec.trim() ? launchKey(app) : 'id\n' + app.id;
 
 // Of duplicates, keep the one in the launch history, then the one named after its program, then the shortest id.
 function preferredCopy(current, candidate, preferred) {
@@ -18,20 +19,19 @@ function preferredCopy(current, candidate, preferred) {
 // Only membership of exact application IDs affects duplicate selection.
 // A primitive key lets the QML catalog ignore history counts, timestamps,
 // ordering and non-application launches, without retaining desktop objects.
-export function catalogPreferenceKey(history) {
+export function catalogPreferenceKey(history, duplicateIds = null) {
   const preferred = new Set();
   for (const id of Array.isArray(history?.pinned) ? history.pinned : [])
-    if (typeof id === 'string' && id.startsWith('app-')) preferred.add(id);
+    if (typeof id === 'string' && id.startsWith('app-') && (!duplicateIds || duplicateIds.has(id))) preferred.add(id);
   for (const entry of Array.isArray(history?.recent) ? history.recent : []) {
     const id = entry?.id;
-    if (typeof id === 'string' && id.startsWith('app-')) preferred.add(id);
+    if (typeof id === 'string' && id.startsWith('app-') && (!duplicateIds || duplicateIds.has(id))) preferred.add(id);
   }
   return JSON.stringify(Array.from(preferred).sort());
 }
 
-export function indexApplications(entries, preferredIds = []) {
+function readApplications(entries) {
   const apps = [];
-  const preferred = new Set(Array.isArray(preferredIds) ? preferredIds : []);
   const seen = new Set();
   for (let i = 0; entries && i < Math.min(entries.length, 2000); i++) {
     const entry = entries[i];
@@ -54,12 +54,86 @@ export function indexApplications(entries, preferredIds = []) {
       iconName: String(entry.icon || ''), exec: String(entry.execString || command), keywords, categories,
       startupClass: String(entry.startupClass || '') });
   }
+  return apps;
+}
+
+export function indexApplications(entries, preferredIds = []) {
+  const preferred = new Set(Array.isArray(preferredIds) ? preferredIds : []);
+  const apps = readApplications(entries);
   const unique = new Map();
   for (const app of apps) {
-    const key = app.exec.trim() ? launchKey(app) : 'id\n' + app.id;
+    const key = applicationKey(app);
     unique.set(key, unique.has(key) ? preferredCopy(unique.get(key), app, preferred) : app);
   }
-  return Array.from(unique.values()).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  return Array.from(unique.values()).sort(catalogOrder);
+}
+
+function catalogOrder(a, b) {
+  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
+// Bound the extra retained plain-data snapshot, including pathological desktop
+// metadata. The existing direct catalog remains the fallback for large input.
+function snapshotBudget(apps) {
+  let units = 0, slots = 0;
+  for (const app of apps) {
+    for (const field of [app.id, app.name, app.comment, app.iconName, app.exec, app.startupClass]) {
+      if (typeof field !== 'string') return null;
+      units += field.length;
+    }
+    slots += app.keywords.length + app.categories.length;
+    if (slots > 40000 || units > 1048576) return null;
+    for (const words of [app.keywords, app.categories])
+      for (const word of words) {
+        if (typeof word !== 'string') return null;
+        units += word.length;
+        if (units > 1048576) return null;
+      }
+  }
+  return { rows: apps.length, slots, units };
+}
+
+// The returned closures retain only owned records and duplicate IDs, not the
+// native entries, transient grouping lookup or any published mutable rows.
+function catalogPlan(groups, duplicateIds, budget) {
+  return {
+    prepared: true,
+    preferenceKey: history => catalogPreferenceKey(history, duplicateIds),
+    resolve(preferredIds) {
+      const preferred = new Set(Array.isArray(preferredIds) ? preferredIds : []);
+      return groups.map(group => Array.isArray(group)
+        ? group.reduce((current, candidate) => preferredCopy(current, candidate, preferred))
+        : group).sort(catalogOrder)
+        .map(app => Object.assign({}, app, { keywords: app.keywords.slice(), categories: app.categories.slice() }));
+    },
+    stats() { return { rows: budget.rows, slots: budget.slots, units: budget.units,
+      groups: groups.length, duplicateIds: duplicateIds.size }; },
+  };
+}
+
+export function prepareApplicationCatalog(entries) {
+  const apps = readApplications(entries);
+  const budget = snapshotBudget(apps);
+  if (!budget) return { prepared: false, preferenceKey: catalogPreferenceKey };
+  const groups = [], slots = Object.create(null), duplicateIds = new Set();
+  // A separate group array retains the exact first-key insertion order of Map.
+  // Never depend on object key enumeration order, including integer-like keys.
+  for (const app of apps) {
+    const key = applicationKey(app), slot = slots[key];
+    if (slot === undefined) {
+      slots[key] = groups.length;
+      groups.push(app);
+    } else {
+      const current = groups[slot];
+      if (Array.isArray(current)) current.push(app);
+      else {
+        duplicateIds.add('app-' + current.id);
+        groups[slot] = [current, app];
+      }
+      duplicateIds.add('app-' + app.id);
+    }
+  }
+  return catalogPlan(groups, duplicateIds, budget);
 }
 
 // Icons to try, in order, for a launcher entry. Steam writes `steam_icon_<appid>` into game shortcuts

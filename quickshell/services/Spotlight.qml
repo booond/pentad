@@ -44,9 +44,12 @@ QtObject {
     // The text the current results were ranked for.
     property string rankedQuery: ''
     readonly property var selectedResult: results[selectedIndex] || null
-    readonly property string catalogPreferredKey: Apps.catalogPreferenceKey(history)
-    readonly property var catalog: Apps.indexApplications(DesktopEntries.applications.values,
-        JSON.parse(catalogPreferredKey))
+    // Prepare from the native observable model, not from launch history.
+    // Only IDs competing for the same launch key can change a duplicate winner.
+    readonly property var catalogPlan: Apps.prepareApplicationCatalog(DesktopEntries.applications.values)
+    readonly property string catalogPreferredKey: catalogPlan.preferenceKey(history)
+    readonly property var catalog: catalogPlan.prepared ? catalogPlan.resolve(JSON.parse(catalogPreferredKey))
+        : Apps.indexApplications(DesktopEntries.applications.values, JSON.parse(catalogPreferredKey))
     property var history: Dispatch.emptyHistory()
     // Only the visible nonempty search owns a derived metadata cache. Replacing
     // the catalog (even with the same length) or clearing/closing drops it.
