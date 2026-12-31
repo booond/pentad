@@ -803,3 +803,42 @@ test('clipboard provider reflects a replacement snapshot and respects cancellati
   provider.setEntries([]);
   assert.deepEqual(await provider.search('cb'),[]);
 });
+
+test('ranking projects no new result fields and keeps priority, layout cap, references and duplicate IDs', () => {
+  const ordinary = [
+    {id:'app-duplicate',category:'app',title:'weak',score:40},
+    {id:'app-duplicate',category:'app',title:'strong',score:100},
+    {id:'file-a',category:'file',title:'file',score:90},
+    {id:'calc-a',category:'calc',title:'calc',score:0},
+    {id:'web-a',category:'web',title:'web',score:10000},
+    {id:'assistant-a',category:'assistant',title:'ask',score:10000},
+    ...Array.from({length:8},(_,i)=>({id:'suggest-'+i,category:'app',title:'suggestion '+i,score:200-i,layoutQuery:'alternate'}))
+  ];
+  const before=JSON.stringify(ordinary);
+  const rows=rankResults(ordinary,{recent:[],pinned:[]},false,1000);
+  assert.equal(rows[0],ordinary[3],'calculator priority precedes scores');
+  assert.equal(rows[1],ordinary[1]);
+  assert.equal(rows[2],ordinary[0],'same category stays grouped; duplicate ID does not merge rows');
+  assert.equal(rows[3],ordinary[2]);
+  assert.equal(rows.filter(row=>row.layoutQuery).length,5);
+  assert.equal(rows.at(-2),ordinary[4],'web before assistant');
+  assert.equal(rows.at(-1),ordinary[5]);
+  assert.ok(rows.every(row=>ordinary.includes(row)));
+  assert.equal(JSON.stringify(ordinary),before);
+});
+
+test('ranking keeps exact arithmetic and native engine order for equal and unusual scores', () => {
+  const scores = [1e16,1e16-2,0.1,0.2,NaN,Infinity,-Infinity,-0,'1','5',null,undefined,10,10];
+  const rows = scores.map((score,i)=>({id:'app-'+i,title:'Fixture '+i,category:'app',score}));
+  const history={recent:[],pinned:['app-0','app-4','app-8','app-12']};
+  const bonus=row=>history.pinned.includes(row.id)?6:0;
+  const expected=rows.slice().sort((a,b)=>b.score+bonus(b)-a.score-bonus(a));
+  const result=rankResults(rows,history,false,1000);
+  assert.equal(result.length,expected.length);
+  for(let i=0;i<result.length;i++)assert.equal(result[i],expected[i]);
+  assert.deepEqual(rows.map(row=>row.score),scores);
+  assert.equal(rankResults([null],history,false,1000)[0],null);
+  const sparse=new Array(4);
+  const baseline=Array.from(sparse.slice().sort(()=>0));
+  assert.deepEqual(rankResults(sparse,history,false,1000),baseline);
+});

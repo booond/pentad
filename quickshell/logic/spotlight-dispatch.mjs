@@ -133,20 +133,36 @@ export function usageRanking(history, now = Date.now()) {
   };
 }
 
+// Compare the same four precedence buckets as before; layout is secondary.
+const resultPriority = category => category === 'calc' ? 0
+  : category === 'assistant' ? 3 : category === 'web' ? 2 : 1;
+
+function compareResultRows(ranking, a, b) {
+  const order = resultPriority(a.category) - resultPriority(b.category);
+  if (order) return order;
+  if (!!a.layoutQuery !== !!b.layoutQuery) return a.layoutQuery ? 1 : -1;
+  return b.score + ranking.bonus(b.id) - a.score - ranking.bonus(a.id);
+}
+
 export function rankResults(results, history, home = false, now = Date.now()) {
   const ranking = usageRanking(history, now);
-  const ranked = results.slice().sort((a, b) => {
-    if (home) return ranking.homeOrder(a, b);
-    if (a.category === 'calc' && b.category !== 'calc') return -1;
-    if (b.category === 'calc' && a.category !== 'calc') return 1;
-    if (a.category === 'assistant' && b.category !== 'assistant') return 1;
-    if (b.category === 'assistant' && a.category !== 'assistant') return -1;
-    if (a.category === 'web' && b.category !== 'web') return 1;
-    if (b.category === 'web' && a.category !== 'web') return -1;
-    if (!!a.layoutQuery !== !!b.layoutQuery) return a.layoutQuery ? 1 : -1;
-    return b.score + ranking.bonus(b.id) - a.score - ranking.bonus(a.id);
+  if (home) return results.slice().sort(ranking.homeOrder);
+  // Sort-only keys are local to this operation, never stored on a result or in history.
+  const ranked = [];
+  for (let i = 0; i < results.length; i++) {
+    const row = results[i];
+    // Preserve native sort behavior for sparse/malformed lists as well.
+    if (row == null) return groupedByKind(results.slice().sort((a, b) => compareResultRows(ranking, a, b)));
+    ranked.push({ row, priority: resultPriority(row.category), layout: !!row.layoutQuery,
+      bonus: ranking.bonus(row.id) });
+  }
+  ranked.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    if (a.layout !== b.layout) return a.layout ? 1 : -1;
+    // Keep the original arithmetic order, including ties and fractional scores.
+    return b.row.score + b.bonus - a.row.score - a.bonus;
   });
-  return home ? ranked : groupedByKind(ranked);
+  return groupedByKind(ranked.map(entry => entry.row));
 }
 
 // The list shows a heading wherever the kind of result changes, so a ranking that interleaves
