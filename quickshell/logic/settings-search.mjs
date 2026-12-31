@@ -3,6 +3,8 @@ import { english, orEnglish } from './i18n.mjs';
 const normalize = (value) => String(value).normalize('NFKC').toLocaleLowerCase().replace(/[’'ʼ]/g, '');
 const normalizePhrase = value => normalize(value).trim().replace(/\s+/g, ' ');
 const queryWords = query => normalizePhrase(query).split(' ');
+// Spotlight uses the same normalization and query tokenization as Settings.
+export { normalize as normalizeSearchText, queryWords as searchTerms };
 const matchesWords = (words, haystack) => words.every(word => haystack.includes(word));
 
 export function matches(query, text) {

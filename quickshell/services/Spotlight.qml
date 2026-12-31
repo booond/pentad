@@ -7,6 +7,10 @@ import '../logic/launch-profile-view.mjs' as LaunchProfiles
 import '../logic/window-activation.mjs' as Activation
 import '../logic/spotlight-providers.mjs' as Search
 import '../logic/spotlight-intent.mjs' as Intent
+import '../logic/spotlight-personalization.mjs' as Personalization
+import '../logic/spotlight-saved-actions.mjs' as Saved
+import '../logic/spotlight-game-identity.mjs' as GameIdentity
+import '../logic/game-hub.mjs' as GameHubLogic
 import '../logic/spotlight-filters.mjs' as Filters
 import '../logic/clipboard-recovery.mjs' as ClipboardRecovery
 import '../logic/spotlight-dispatch.mjs' as Dispatch
@@ -16,6 +20,7 @@ import '../logic/snippets.mjs' as Snippets
 import '../logic/bar-tools.mjs' as BarTools
 import './bar-action-effects.mjs' as BarEffects
 import '../logic/workspaces.mjs' as Workspaces
+import '../logic/spotlight-contributions.mjs' as ContributionLogic
 
 QtObject {
     id: root
@@ -42,6 +47,52 @@ QtObject {
     readonly property var catalog: Apps.indexApplications(DesktopEntries.applications.values,
         history.pinned.concat(history.recent.map(item => item.id)))
     property var history: Dispatch.emptyHistory()
+    // These are derived from immutable config/catalog replacements, not from individual letters.
+    // Empty Home and the closed launcher hold neither derived index.
+    readonly property var configuredAliasLists: [services.config.documents.spotlight?.appAliases || [],
+        services.config.documents.spotlight?.launchAliases || []]
+    readonly property bool aliasIndexWanted: visible && query.trim().length > 0
+        && (configuredAliasLists[0].length > 0 || configuredAliasLists[1].length > 0)
+    // QML may notify a var binding even when the object identity has not changed.
+    // These small primitive keys invalidate only for relevant configuration/source changes.
+    readonly property string aliasConfigKey: aliasIndexWanted ? JSON.stringify(configuredAliasLists) : ''
+    readonly property string aliasReservedKey: aliasIndexWanted
+        ? JSON.stringify(Array.from(new Set(sources.map(source => source.keyword).filter(Boolean))).sort()) : ''
+    readonly property var aliasIndex: {
+        if (!aliasIndexWanted || !aliasConfigKey || !aliasReservedKey) return null;
+        const lists = JSON.parse(aliasConfigKey);
+        return Personalization.compileAliasIndex(lists[0], JSON.parse(aliasReservedKey), lists[1]);
+    }
+    readonly property string savedConfiguredKey: services.config.documents.spotlight?.savedActions?.length
+        && (services.preview || services.config.documentStates.spotlight?.kind === 'ready')
+        ? JSON.stringify(services.config.documents.spotlight.savedActions) : ''
+    readonly property string savedActionConfigKey: visible ? savedConfiguredKey : ''
+    readonly property var savedActionIndex: savedActionConfigKey
+        ? Saved.compileSavedActions(JSON.parse(savedActionConfigKey), catalog,
+            gamesDedupEnabled ? sourceItems.games || [] : [], commands) : null
+    onSavedConfiguredKeyChanged: if (visible && !choosingWindowsFor) queryTimer.restart()
+    readonly property bool gamesDedupEnabled: sources.some(source => source.id === 'games')
+    readonly property string steamSourceKey: visible && gamesDedupEnabled
+        ? JSON.stringify(GameIdentity.steamSourceIds(sourceItems.games || [])) : ''
+    readonly property var steamRoutes: visible && (gamesDedupEnabled || configuredAliasLists[1].some(item => item.target.kind === 'game') || gameActivityWanted)
+        ? GameIdentity.steamIdentity(catalog, steamSourceKey ? JSON.parse(steamSourceKey) : []) : null
+    // Two explicit existing settings are required. No new tracker or query leaves Spotlight.
+    readonly property bool gameActivityWanted: visible && !services.preview && !services.safeMode
+        && services.config.documents.spotlight?.useGameActivity === true && services.gameHub?.countPlayTime === true
+    readonly property var weeklyGameSeconds: {
+        if (!gameActivityWanted || !steamRoutes) return null;
+        if (!steamRoutes.keys.length) return Object.create(null);
+        // Read the same built-in history once, with one calendar boundary for every route.
+        return GameHubLogic.weeklyPlayTotals(services.gameHub.playTime, steamRoutes.keys, GameHubLogic.dayOf(new Date()));
+    }
+    readonly property var rankingHistory: steamRoutes
+        ? GameIdentity.projectGameHistory(history, steamRoutes, weeklyGameSeconds) : history
+    readonly property bool dedupIndexWanted: visible && query.trim().length >= 2 && gamesDedupEnabled
+        && Intent.detectIntent(query).mode === 'all' && Sources.gamesQueryText(query) === null
+    readonly property string gameDedupKey: dedupIndexWanted
+        ? JSON.stringify(Array.from(new Set(Sources.sourceDuplicateLinks([sourceItems.games]))).sort()) : ''
+    readonly property var dedupCatalog: dedupIndexWanted && gameDedupKey
+        ? GameIdentity.restoreSteamApps(catalog, Sources.withoutSourceLinks(catalog, JSON.parse(gameDedupKey)), steamRoutes) : null
     property var clipboard: []
     readonly property bool clipboardMode: query.trim() === 'cb' || query.trim().startsWith('cb ')
     property string clipboardRecovery: ''
@@ -205,7 +256,10 @@ QtObject {
     property var launchRevision: null
     property string launchRefresh: ''
     readonly property bool launchProfilesLoading: launchRefresh !== ''
-    onPageChanged: if (page !== 'launch-profiles') launchRefresh = ''
+    onPageChanged: {
+        if (page !== 'launch-profiles') launchRefresh = '';
+        if (page !== 'actions') clearMenu();
+    }
     property Connections launchRefreshConnection: Connections {
         target: root.launchLinks
         ignoreUnknownSignals: true
@@ -223,7 +277,31 @@ QtObject {
     // A displayed menu is a snapshot: a refresh must not silently retarget pointer or keyboard activation.
     property var openMenuRows: []
     property string openMenuTarget: ''
-    readonly property var actions: page === 'actions' ? openMenuRows : resultActions
+    property int menuEpoch: 0
+    property string menuFilterText: ''
+    readonly property int menuFilterLimit: ContributionLogic.actionFilterLimit
+    readonly property bool menuFilterEnabled: visible && page === 'actions' && openMenuRows.length >= 8
+    readonly property var menuFilterIndex: menuFilterEnabled ? ContributionLogic.compileActionFilter(openMenuRows) : null
+    readonly property var actions: page === 'actions'
+        ? (menuFilterIndex && menuFilterText.trim() ? ContributionLogic.filterActionRows(menuFilterIndex, menuFilterText) : openMenuRows)
+        : resultActions
+    function clearMenu() {
+        menuEpoch++;
+        menuFilterText = '';
+        openMenuRows = [];
+        openMenuTarget = '';
+    }
+    function setMenuFilter(text) {
+        if (!menuFilterEnabled || pending || typeof text !== 'string') return false;
+        const next = text.slice(0, menuFilterLimit);
+        if (next === menuFilterText) return true;
+        const id = actions[actionIndex]?.id;
+        // A button captured before a filter edit cannot dispatch after rows have moved.
+        menuEpoch++;
+        menuFilterText = next;
+        actionIndex = ContributionLogic.actionFilterSelection(actions, id);
+        return true;
+    }
     readonly property var resultActions: [ ...(!pending && selectedResult ? [
         { id: 'primary', label: primaryLabel(selectedResult), shortcut: 'Enter' },
         ...(appWindowFor(selectedResult) ? [{ id: 'new-window', label: tr('Open new window'), shortcut: 'Shift+Enter' }] : []),
@@ -358,7 +436,7 @@ QtObject {
         if (historyRequested || services.preview || services.safeMode) return;
         historyRequested = true;
         request({ operation: 'history' }, result => {
-            if (result.ok) { history = Dispatch.parseHistory(JSON.stringify(result.history)); if (visible) rerank(); }
+            if (result.ok) { history = Dispatch.parseHistory(JSON.stringify(result.history)); if (visible) { if (!query.trim()) search(); else rerank(); } }
             else error = tr('Launch history unavailable');
         });
     }
@@ -475,8 +553,10 @@ QtObject {
         return services.hyprland.activateWindow({ address: ref.address, instanceId: ref.instanceId });
     }
     function switchToWindow(result, ref) {
-        if (pending || !Activation.currentInstance(ref, currentWindows())) return false;
+        if (pending || (result?.savedOrigin && currentSaved(result.savedOrigin)?.route.data.id !== result.actions[0].data.desktopId)
+                || !Activation.currentInstance(ref, currentWindows())) return false;
         return handOff(() => {
+            if (result?.savedOrigin && currentSaved(result.savedOrigin)?.route.data.id !== result.actions[0].data.desktopId) return;
             if (result && !Activation.currentInstance(ref, matchesFor(result, currentWindows()))) return;
             if (focusWindow(ref) && result) remember(result);
         });
@@ -504,6 +584,7 @@ QtObject {
         return handOff(() => {
             // A new instance may have appeared while the overlay faded. Never launch a duplicate
             // or silently pick it instead of the action the user saw.
+            if (result.savedOrigin && currentSaved(result.savedOrigin)?.route.data.id !== result.actions[0].data.desktopId) return;
             const fresh = currentWindows();
             if (!newWindow && ((!fresh && services.compositor?.capabilities?.desktop) || matchesFor(result, fresh).length
                     || matchesFor(result, fresh, true).length)) return;
@@ -536,7 +617,10 @@ QtObject {
                 sourceItems = Object.assign({}, sourceItems, { [id]: Sources.parseSourceItems(reply.items, id) });
                 sourceListed = Object.assign({}, sourceListed, { [id]: Date.now() });
                 // Fresh items join the results on screen; clipboard and emoji modes do not show sources.
-                if (visible && !searchPending && query.trim() && !/^(?::|cb(?: |$))/.test(query.trim())) search();
+                // A late Games list can introduce a learned source-only game on Home or
+                // a one-letter query. Restart its current ordinary request even if pending.
+                if (visible && id === 'games' && Intent.detectIntent(query).mode === 'all') search();
+                else if (visible && !searchPending && query.trim() && !/^(?::|cb(?: |$))/.test(query.trim())) search();
             });
         }
     }
@@ -563,7 +647,7 @@ QtObject {
     property Timer resetTimer: Timer { interval: 250; onTriggered: if (!root.visible) root.reset() }
     function close() {
         if (!visible) return;
-        visible = false; session.close(); dispatcher.cancel(); queryTimer.stop();
+        visible = false; menuEpoch++; session.close(); dispatcher.cancel(); queryTimer.stop();
         searchPending = false; actionPending = false;
         resetTimer.restart();
     }
@@ -610,19 +694,50 @@ QtObject {
         }
         const layoutQueries = services.config.documents.spotlight?.layoutFallback === true
             ? Sources.layoutSearchQueries(query, services.desktop?.keyboardLayoutValue, sources) : [];
+        const intent = Intent.detectIntent(query);
+        const ordinary = intent.mode === 'all' && !intent.isMathExpression
+            && !sources.some(source => Sources.sourceQueryText(query, source) !== null);
+        const aliasIds = ordinary ? Personalization.matchAliasIndex(query, aliasIndex, steamRoutes, commands) : new Map();
+        const candidateApps = dedupCatalog || catalog;
+        const included = candidateApps !== catalog && Array.from(aliasIds.keys()).some(id => id.startsWith('app-')) ? new Set(candidateApps.map(app => app.id)) : null;
+        const retainedAliases = included ? catalog.filter(app => aliasIds.has('app-' + app.id) && !included.has(app.id)) : [];
+        const retainedApps = retainedAliases.length ? candidateApps.concat(retainedAliases) : candidateApps;
         const providers = Search.createDefaultProviders({
             layoutQueries: layoutQueries,
-            // A game the games source lists replaces its launcher's desktop shortcut.
-            apps: Sources.withoutSourceDuplicates(catalog, sources.some(source => source.id === 'games') ? [sourceItems.games] : []), clipboard: clipboard, emojiRecords: emojiRecords, emoji: emojiOptions, files: files, filesQuery: filesQuery,
+            personalization: { history: rankingHistory, matches: aliasIds },
+            // At rest and for one letter game sources do not answer, so keep their desktop apps.
+            apps: retainedApps, clipboard: clipboard, emojiRecords: emojiRecords, emoji: emojiOptions, files: files, filesQuery: filesQuery,
             webTitle: text => tr('Search the web for {query}', { query: text }),
             options: services.config.documents.spotlight || {}
         });
+        if (ordinary && services.config.documents.spotlight?.savedActions?.length && savedActionIndex?.rows.length)
+            providers.push(Saved.createSavedActionsProvider(savedActionIndex, aliasIds, Search.fuzzyScore, tr('Saved actions')));
         providers.push(Search.createFilterProvider((source, args) => tr(source, args)));
         providers.push(Search.createAssistantDraftProvider(askDraftAvailable, (source, args) => tr(source, args)));
         providers.push(Sources.createCommandsProvider(commands, (source, args) => tr(source, args)));
+        if (ordinary && Array.from(aliasIds.keys()).some(id => id.startsWith('cmd-'))) providers.push(Sources.createAliasCommandsProvider(commands, aliasIds));
         if (windowsEnabled) providers.push(Sources.createWindowsProvider(windows, catalog, layoutQueries));
-        for (const source of sources) if (sourceItems[source.id]?.length)
-            providers.push(Sources.createSourceProvider(source, sourceItems[source.id], sourceAnswered[source.id] || ''));
+        for (const source of sources) if (sourceItems[source.id]?.length) {
+            let items = sourceItems[source.id];
+            if (source.id === 'games' && ordinary) {
+                // In ordinary search, a verified desktop route is the visible game, retaining
+                // normal focus/launch behavior. Game-only mode still exposes the source actions.
+                items = items.filter(item => !GameIdentity.pairedDesktop(steamRoutes, item.id));
+                const learned = Sources.learnedSteamItems(items, steamRoutes, rankingHistory, aliasIds);
+                if (learned.length) {
+                    const direct = learned.filter(item => aliasIds.has(item.id) || !query.trim() || Search.fuzzyScore(query, item.title) * 1.5 > 15);
+                    if (direct.length) {
+                        providers.push(Sources.createLearnedSteamProvider(source, direct, rankingHistory, aliasIds));
+                        const directIds = new Set(direct.map(item => item.id));
+                        items = items.filter(item => !directIds.has(item.id));
+                    }
+                }
+            }
+            // An explicit alias keeps its target's normal app activation, not a second game result.
+            if (source.id === 'games' && retainedAliases.length)
+                items = items.filter(item => Sources.withoutSourceDuplicates(retainedAliases, [[item]]).length === retainedAliases.length);
+            providers.push(Sources.createSourceProvider(source, items, sourceAnswered[source.id] || ''));
+        }
         if (snippetItems.length) providers.push(Sources.createSourceProvider(snippetSource, snippetItems));
         dispatcher = Dispatch.createSearchDispatcher(providers);
         settleQuery(token);
@@ -634,7 +749,7 @@ QtObject {
             // at the best match, or the list would stay scrolled to what was selected before.
             const previous = rankedQuery === query ? results[selectedIndex]?.id : undefined;
             rankedQuery = query;
-            results = Dispatch.rankResults(items, history, !query.trim()).slice(0, 60);
+            results = Dispatch.rankResults(items, rankingHistory, !query.trim()).slice(0, 60);
             session.results = results; selectedIndex = Math.max(0, results.findIndex(item => item.id === previous));
             session.selected = selectedIndex;
             searchPending = false;
@@ -726,7 +841,7 @@ QtObject {
     function rerank() {
         if (choosingWindowsFor) return;
         const id = selectedResult?.id;
-        results = Dispatch.rankResults(results, history, !query.trim());
+        results = Dispatch.rankResults(results, rankingHistory, !query.trim());
         session.results = results; selectedIndex = Math.max(0, results.findIndex(item => item.id === id));
     }
     function move(delta) {
@@ -735,8 +850,11 @@ QtObject {
             actionIndex = Math.max(0, Math.min(launchRows.length, actionIndex + delta));
             return;
         }
-        if (page === 'actions' && actions.length) actionIndex = (actionIndex + delta + actions.length) % actions.length;
-        else if (!pending) { moveDirection = delta < 0 ? -1 : 1; session.move(delta); selectedIndex = session.selected; }
+        if (page === 'actions') {
+            if (actions.length) actionIndex = (actionIndex + delta + actions.length) % actions.length;
+            return;
+        }
+        if (!pending) { moveDirection = delta < 0 ? -1 : 1; session.move(delta); selectedIndex = session.selected; }
     }
     function back() {
         if (page !== 'results') { page = 'results'; previewImage = ''; return true; }
@@ -821,20 +939,22 @@ QtObject {
     function showActions() {
         if (page !== 'actions' && !actions.length) return;
         if (page === 'actions') { back(); return; }
+        clearMenu();
         openMenuTarget = selectedResult.id;
         openMenuRows = resultActions.slice();
         page = 'actions'; actionIndex = 0;
     }
     function armMenuAction(row) {
-        if (!visible || pending || page !== 'actions' || !row || openMenuTarget !== selectedResult?.id) return null;
+        if (!visible || pending || page !== 'actions' || !row || openMenuTarget !== selectedResult?.id
+                || !actions.some(item => item.id === row.id)) return null;
         if (row.stamp) {
             const receipt = contributions.arm(row, selectedIndex, false);
-            return receipt ? { contribution: receipt } : null;
+            return receipt ? { contribution: receipt, menuEpoch } : null;
         }
-        return openMenuRows.some(item => item.id === row.id) ? { id: row.id, target: openMenuTarget, token: session.token() } : null;
+        return { id: row.id, target: openMenuTarget, token: session.token(), menuEpoch };
     }
     function invokeMenuAction(choice) {
-        if (!choice || !visible || pending || page !== 'actions') return false;
+        if (!choice || !visible || pending || page !== 'actions' || choice.menuEpoch !== menuEpoch) return false;
         if (choice.contribution) return contributions.invoke(choice.contribution);
         if (!session.current(choice.token) || choice.target !== selectedResult?.id
                 || !resultActions.some(row => row.id === choice.id)) return false;
@@ -885,9 +1005,11 @@ QtObject {
     function group(result) {
         if (!result) return '';
         if (result.layoutQuery) return tr('Other layout: {query}', { query: result.layoutQuery });
-        if (!query.trim() && result.category === 'app') {
+        if (!query.trim() && (result.category === 'app' || GameIdentity.verifiedSteamResult(result))) {
             if (history.pinned.includes(result.id)) return tr('Pinned');
-            if (history.recent.some(item => item.id === result.id)) return tr('Recent');
+            if (rankingHistory.gameActivity?.[result.id] > 0) return tr('Recently played');
+            const used = rankingHistory.recent.find(item => item.id === result.id);
+            if (used) return tr(used.count > 1 ? 'Frequently used' : 'Recent');
         }
         return ({ app: tr('Apps'), calc: tr('Calculator'),
             clipboard: tr('Clipboard'), emoji: 'Emoji', file: tr('Files'),
@@ -943,6 +1065,67 @@ QtObject {
         worker.running = true;
         return true;
     }
+    // Re-resolve the exact selected action against current local config and targets.
+    // The result never carries an executable payload. This also invalidates stale
+    // selections after a config edit, a provider change, or a target removal.
+    function currentSaved(result) {
+        if (services.preview || services.safeMode || services.config.documentStates.spotlight?.kind !== 'ready') return null;
+        return Saved.currentSavedAction(result, services.config.documents.spotlight?.savedActions || [],
+            catalog, gamesDedupEnabled ? sourceItems.games || [] : [], commands);
+    }
+    function revealSavedLocation(result) {
+        if (!visible || pending || query !== rankedQuery || selectedResult?.id !== result?.id) return false;
+        const row = currentSaved(result);
+        if (!row || !Saved.isLocationKind(row.route.kind)) return false;
+        const route = row.route;
+        // Like an ordinary file reveal, keep the overlay on a failed request so it can be repaired.
+        // No launch history, no shell fallback, and no work if there was no explicit selection.
+        const token = session.beginAction();
+        if (!token) return false;
+        actionPending = session.actionPending; error = ''; status = '';
+        request({ operation:'reveal-saved-location', kind:route.kind, uri:route.data }, reply => {
+            const current = session.endAction(token);
+            if (!session.live(token)) return;
+            actionPending = session.actionPending;
+            if (!current) return;
+            if (reply.ok) close();
+            else error = tr(reply.reason === 'file-manager-unavailable'
+                ? 'File manager selection is unavailable.' : 'Saved location is unavailable. Choose it again in Settings.');
+        });
+        return true;
+    }
+    function activateSaved(result) {
+        if (!visible || pending || query !== rankedQuery) return false;
+        const row = currentSaved(result);
+        if (!row) { error = tr('Saved action changed or is unavailable.'); search(); return false; }
+        const route = row.route;
+        if (Saved.isLocationKind(route.kind)) return revealSavedLocation(result);
+        if (route.kind === 'app') {
+            const app = Search.searchIndexedApps('', [route.data])[0];
+            if (!app) return false;
+            app.savedOrigin = result;
+            return activateApp(app, false);
+        }
+        const output = outputName;
+        return handOff(() => {
+            const fresh = currentSaved(result);
+            if (!fresh || fresh.route.kind !== route.kind) return;
+            if (route.kind === 'url') {
+                // Use the existing Qt desktop URI handler, not a shell or a new process.
+                if (!Qt.openUrlExternally(fresh.route.data)) reportFailure({ok:false,reason:'unavailable'});
+            } else if (route.kind === 'command') runCommand(fresh.route.data.run, output);
+            else if (route.kind === 'game') {
+                const source = sources.find(item => item.id === 'games');
+                if (!source) return;
+                const game = Sources.sourceResult(source, fresh.route.data, 0);
+                if (!GameIdentity.verifiedSteamResult(game)) return;
+                request({operation:'spawn',argv:['xdg-open',game.actions[0].data.target]}, reply => {
+                    if (reply.ok) remember(game);
+                    reportFailure(reply);
+                });
+            }
+        });
+    }
     // paste: undefined follows the Enter setting, false only copies, true pastes into pasteTarget.
     // An app that already has a window switches to it (on any workspace); newWindow launches it again.
     function activate(index, remove, keepOpen, reveal, paste, newWindow) {
@@ -956,6 +1139,7 @@ QtObject {
             if (chosen.id === 'ask-draft') return openAssistantDraft(chosen.data.text);
             return false;
         }
+        if (result.category === 'source' && result.source === 'saved-actions' && result.savedAction) return activateSaved(result);
         if (['window', 'command', 'source'].includes(result.category)) return runResult(result, 0);
         const revealPlan = reveal && result.category === 'file' ? Search.fileRevealCommands(result) : null;
         if (reveal && result.category === 'file' && !revealPlan) {
@@ -1051,19 +1235,27 @@ QtObject {
     // (and a screenshot does not catch the overlay).
     function runResult(result, actionIndex) {
         if (services.preview || services.safeMode || pending || !result) return false;
+        if (result.category === 'source' && result.source === 'saved-actions' && result.savedAction)
+            return actionIndex === 0 && activateSaved(result);
         if (result.category === 'window') {
             return switchToWindow(choosingWindowsFor, result.actions[0].data);
         }
         const entry = result.actions[actionIndex]?.data;
         if (!entry) return false;
         const output = outputName;
-        remember(result);
+        const steam = result.category === 'source' && GameIdentity.verifiedSteamResult(result);
+        // Only a successful primary Steam source launch contributes to its ranking signal.
+        // Old counts remain unchanged; secondary actions (folder/store) are not game launches.
+        if (!steam) remember(result);
         close();
         if (result.category === 'command') runCommand(entry, output);
         else if (entry.kind === 'run' || entry.kind === 'terminal')
             request({ operation: 'spawn', argv: entry.argv, terminal: entry.kind === 'terminal' }, reportFailure);
         else if (entry.kind === 'open')
-            request({ operation: 'spawn', argv: ['xdg-open', entry.target] }, reportFailure);
+            request({ operation: 'spawn', argv: ['xdg-open', entry.target] }, reply => {
+                if (steam && actionIndex === 0 && reply.ok) remember(result);
+                reportFailure(reply);
+            });
         else if (entry.kind === 'snippet') {
             const target = pasteTarget;
             request({ operation: 'copy-text', text: entry.text }, reply => {

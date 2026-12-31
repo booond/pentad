@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { detectIntent } from '../../quickshell/logic/spotlight-intent.mjs';
+import { fuzzyScore } from '../../quickshell/logic/spotlight-providers.mjs';
 import { createSearchDispatcher, frecency, parseHistory, rankResults, recordLaunch, remembered } from '../../quickshell/logic/spotlight-dispatch.mjs';
 import {
   barAction, commandQuery, createCommandsProvider, createSourceProvider, createWindowsProvider, parseSourceAction,
@@ -63,6 +64,107 @@ test('a keyword lists the whole source; plain text joins the general search belo
   assert.deepEqual(searchSource('> build', ssh, hosts), []);
   const quiet = parseSourceDeclaration({ id: 'quiet', title: 'Quiet', keyword: 'q', global: false, list: ['x'] });
   assert.deepEqual(searchSource('build', quiet, hosts), []);
+});
+
+// The previous eager source projection, used as an order/shape oracle.
+function eagerSourceResult(source, item, score) {
+  return {
+    id: item.id, category: 'source', source: source.id, group: source.title, title: item.title,
+    subtitle: item.subtitle, icon: item.icon || source.icon, score,
+    actions: item.actions.map((entry, index) => ({ id: 'source-' + index, label: entry.label, shortcut: index === 0 ? 'Enter' : '', data: entry })),
+    preview: { type: 'source', content: item.content || item.subtitle || item.title, image: item.image || '', metadata: { Source: source.title } },
+  };
+}
+
+function eagerSearchSource(query, source, items, answered = '') {
+  const raw = typeof query === 'string' ? query.trim().slice(0, 256) : '';
+  if (!source || !Array.isArray(items)) return [];
+  if (source.query) {
+    const typed = sourceQueryText(raw, source);
+    if (!typed || typed !== answered) return [];
+    return items.slice(0, 100).map((item, index) => eagerSourceResult(source, item, 110 - index * 0.01));
+  }
+  const command = commandQuery(raw);
+  let text, own = false;
+  if (source.commands) {
+    if (command === null) return [];
+    text = command;
+  } else {
+    if (command !== null) return [];
+    if (source.keyword && (raw === source.keyword || raw.startsWith(source.keyword + ' '))) {
+      text = raw.slice(source.keyword.length).trim(); own = true;
+    } else if (source.global && raw.length >= 2) text = raw;
+    else return [];
+  }
+  const results = [];
+  for (const item of items) {
+    if (!text) {
+      if (own || source.commands) results.push(eagerSourceResult(source, item, 60 - results.length * 0.01));
+      continue;
+    }
+    const score = Math.max(fuzzyScore(text, item.title), item.subtitle ? fuzzyScore(text, item.subtitle) * 0.6 : 0,
+      item.keywords.reduce((best, word) => Math.max(best, fuzzyScore(text, word) * 0.9), 0));
+    if (score > 15) results.push(eagerSourceResult(source, item, own ? score + 50 : score * 0.7));
+  }
+  return results.sort((a,b) => b.score - a.score).slice(0, own || source.commands ? 100 : 8);
+}
+
+test('source projection after ranking preserves full eager rows, order and all query modes', () => {
+  const source = parseSourceDeclaration({id:'fixture',title:'Fixture',keyword:'fx',list:['fixture'],icon:'folder'});
+  const commands = parseSourceDeclaration({id:'fixture',title:'Fixture',commands:true,list:['fixture']});
+  const live = parseSourceDeclaration({id:'fixture',title:'Fixture',keyword:'pkg',query:true,list:['fixture']});
+  const restricted = parseSourceDeclaration({id:'fixture',title:'Fixture',keyword:'fx',global:false,list:['fixture']});
+  const items = parseSourceItems(Array.from({length:500},(_,i)=>({
+    id:'item-'+i,title:i < 300 ? 'Image photo' : 'Photo',
+    subtitle:i%2 ? 'Synthetic' : '',image:'/fixture/photo.png',icon:'picture',
+    keywords:['photo','media','editor'],
+    actions:[{label:'Copy',copy:'synthetic-'+i},{label:'Show',open:'/fixture/photo.png'},
+      {label:'Inspect',run:['fixture','preview']},{label:'Terminal',terminal:['fixture']}],
+  })),source.id).map((item,i)=>Object.assign({},item,{content:i%3===0?'Snippet '+i:''}));
+  const cases=[
+    ['photo',source,items,''],['fx photo',source,items,''],['fx',source,items,''],
+    ['> photo',commands,items,''],['>',commands,items,''],['pkg photo',live,items,'photo'],
+    ['pkg photo',live,items,'old'],['pkg',live,items,''],['photo',restricted,items,''],
+    ['fx photo',restricted,items,''],['missing.zz',source,items,''],['v',source,items,''],
+    ['photo',source,[], ''],['photo',null,items,''],['photo',source,null,''],
+  ];
+  for (const [q,s,rows,answered] of cases)
+    assert.deepEqual(searchSource(q,s,rows,answered),eagerSearchSource(q,s,rows,answered));
+  const result=searchSource('photo',source,items);
+  // Node's stable sort keeps the first equal-scoring items. QV4 parity is checked separately.
+  assert.deepEqual(result.map(r=>r.id),items.slice(300,308).map(r=>r.id));
+  assert.equal(result[0].actions[0].data,items[300].actions[0]);
+  assert.equal(result[0].preview.content,items[300].content);
+  let seed=0x5ca1ab1e;
+  const random=n=>{ seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
+  const names=['photo','image','editor','media','zzz','image photo','ph','фото','Café','😀'];
+  for(let i=0;i<200;i++){
+    const count=random(501), q=names[random(names.length)];
+    const rows=items.slice(0,count).map((item,j)=>Object.assign({},item,{title:names[random(names.length)],subtitle:names[random(names.length)],keywords:[names[random(names.length)]]}));
+    const target=[source,commands,live,restricted][random(4)];
+    const typed=target.commands?'> '+q:target.query?'pkg '+q:i%2===0?'fx '+q:q;
+    const answered=i%3===0?q:'old';
+    assert.deepEqual(searchSource(typed,target,rows,answered),eagerSearchSource(typed,target,rows,answered));
+  }
+});
+
+test('source only projects action rows for the retained results after validation', () => {
+  const source=parseSourceDeclaration({id:'fixture',title:'Fixture',keyword:'fx',list:['fixture']});
+  const parsed=parseSourceItems(Array.from({length:500},(_,i)=>({id:'id-'+i,title:'Photo',actions:[{label:'Copy',copy:'synthetic'}]})),source.id);
+  let reads=0;
+  const rows=parsed.map(item=>{
+    const row=Object.assign({},item),actions=item.actions;
+    Object.defineProperty(row,'actions',{get(){reads++;return actions;}});
+    return row;
+  });
+  for (const [query,count] of [['photo',8],['fx photo',100],['fx',100],['missing.zz',0]]) {
+    reads=0;
+    assert.equal(searchSource(query,source,rows).length,count);
+    assert.equal(reads,count);
+  }
+  const live=parseSourceDeclaration({id:'fixture',title:'Fixture',keyword:'pkg',query:true,list:['fixture']});
+  reads=0;assert.deepEqual(searchSource('pkg photo',live,rows,'stale'),[]);assert.equal(reads,0);
+  reads=0;assert.equal(searchSource('pkg photo',live,rows,'photo').length,100);assert.equal(reads,100);
 });
 
 test('command sources answer only after ">" and go through the command category', async () => {
@@ -220,4 +322,22 @@ test('the games mode lists games only: no launchers, settings panels or second c
   assert.deepEqual(all.map(result => [result.title, result.group, result.score]), [['Tanks (Main)', 'Games', 60]]);
   assert.equal((await provider.search('game tan'))[0].score > 60, true, 'a typed name ranks like the source items');
   assert.deepEqual(await provider.search('game zzzz'), []);
+});
+
+test('many game links use exact suffixes without changing the original first-occurrence predicate', () => {
+  const links = Array.from({length: 80}, (_, i) => 'steam://rungameid/' + (10000 + i));
+  const items = links.map(target => ({actions: [{kind: 'open', target}]}));
+  const link = links[0], other = links[1];
+  const commands = [
+    'steam '+link, 'steam '+link+'1', 'steam '+link+'1 '+link, 'steam --url='+link,
+    'steam "'+link+'"', 'steam '+other+'\t'+link, 'steam '+link+'\u00a0argument',
+    'steam '+link+'-suffix', 'x'.repeat(5000)+link, '', 'not steam',
+  ];
+  const apps = commands.map((exec, i) => ({id: String(i), exec}));
+  const expected = apps.filter(app => {
+    const exec = String(app.exec || '').replace(/["']/g, ' ');
+    return !links.some(l => { const at = exec.indexOf(l); return at >= 0 && /^\s?$/.test(exec.charAt(at + l.length)); });
+  });
+  assert.deepEqual(withoutSourceDuplicates(apps, [items]), expected);
+  assert.ok(expected.some(app => app.exec === 'steam '+link+'1 '+link), 'preserves existing first-occurrence behavior');
 });

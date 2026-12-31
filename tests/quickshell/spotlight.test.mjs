@@ -6,8 +6,8 @@ import * as Activation from '../../quickshell/logic/window-activation.mjs';
 import { detectIntent } from '../../quickshell/logic/spotlight-intent.mjs';
 import { createSearchDispatcher, LauncherSession, moveGridSelection, parseHistory, rankResults, recordLaunch, restoreHomeTile, togglePinned } from '../../quickshell/logic/spotlight-dispatch.mjs';
 import {
-  createAppsProvider, createClipboardProvider, createFilesProvider, fileKind, formatFileSize, searchFileEntries, createDefaultProviders, createMathProvider, createWebSearchProvider,
-  evaluateExpression, fuzzyScore, keyboardEmojiLayouts, parseCliphistLine, parseEmojiPreferences,
+  createAppsProvider, createClipboardProvider, createFilesProvider, fileKind, fileKindIcons, formatFileSize, searchFileEntries, createDefaultProviders, createMathProvider, createWebSearchProvider,
+  evaluateExpression, fuzzyScore, wordStartScore, layoutMatch, localMatchOrder, keyboardEmojiLayouts, parseCliphistLine, parseEmojiPreferences,
   resolveEmojiLanguages, searchClipboardEntries, searchEmojiRecords, clipboardKind, pasteKeys, parseSpotlightOptions,
   searchIndexedApps, fileRevealCommands, quickLookUri, selectionUri,
 } from '../../quickshell/logic/spotlight-providers.mjs';
@@ -150,6 +150,123 @@ test('intent precedence, clean queries and input length are bounded', () => {
   assert.equal(detectIntent('120 / 4 + 5').isMathExpression, true);
   assert.equal(detectIntent('firefox').mode, 'all');
   assert.equal(detectIntent('x'.repeat(400)).cleanQuery.length, 256);
+});
+
+// Keep the original scorer as a differential oracle: precedence and the earliest UTF-16
+// match positions matter even when all implementations agree that there is a subsequence.
+function referenceFuzzyScore(query, target) {
+  const q = String(query).toLowerCase().trim().slice(0, 256);
+  const t = String(target).toLowerCase().trim().slice(0, 512);
+  if (!q || !t) return 0;
+  if (q === t) return 100;
+  if (t.startsWith(q)) return 80 + q.length / t.length * 15;
+  if (t.includes(q)) return 50 + q.length / t.length * 15;
+  const initials = t.split(/[\s\-_]+/).map(word => word[0] || '').join('');
+  if (initials.includes(q)) return 40 + q.length / initials.length * 20;
+  let qi = 0, ti = 0, score = 0, last = -1;
+  while (qi < q.length && ti < t.length) {
+    if (q[qi] === t[ti]) {
+      const previous = t[ti - 1];
+      score += ti === 0 || (previous !== undefined && /[\s\-_]/.test(previous)) ? 15 : last === ti - 1 ? 8 : 4;
+      last = ti++;
+      qi++;
+    } else ti++;
+  }
+  return qi === q.length ? score : 0;
+}
+
+test('fuzzy scores are exact for misses, initials, repeated letters, Unicode and caps', () => {
+  const edges = ['', ' ', 'a', 'Ab', 'a--b__c', '_a_b_', 'a/b.c', 'abcd', 'aaab', 'a\u2028b\u2029c', 'a\u00a0b',
+    'a\ufeffb', 'a\u0085b', 'a\u180eb', 'İ_ß', 'é e\u0301', '😀-🍎',
+    '\ud800x', 'x\udc00', '𐐀𐐨', 'a'.repeat(256)+'z', 'a'.repeat(512)+'z', 'a '.repeat(300), null, 123, undefined];
+  for (const q of edges) for (const target of edges)
+    assert.equal(fuzzyScore(q,target),referenceFuzzyScore(q,target),JSON.stringify([q,target]));
+  const pool = ['a','b','c','A','B',' ','-','_','\t','\n','é','К','😀','\ud800','\udc00','\u2003','/','.'];
+  let seed=0x5ca1ab1e;
+  const random=n=>{ seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
+  const randomText=n=>Array.from({length:n},()=>pool[random(pool.length)]).join('');
+  for(let i=0;i<20000;i++){
+    const target=randomText(random(80));
+    const query=i%3===0 ? target.split(/[\s\-_]+/).map(word=>word[0]||'').join('').slice(0,1+random(8))
+      : i%3===1 ? [...target].filter(()=>random(3)===0).join('') : randomText(random(14));
+    assert.equal(fuzzyScore(query,target),referenceFuzzyScore(query,target),JSON.stringify([query,target]));
+  }
+});
+
+// Preserve the original eager max calculation and ranking as an independent oracle.
+function eagerAppSearch(query, apps, layoutQueries = []) {
+  const clean = typeof query === 'string' ? query.trim().slice(0, 256) : '';
+  if (!Array.isArray(apps)) return [];
+  const scored = [];
+  for (let i=0;i<Math.min(apps.length,2000);i++) {
+    const app=apps[i];
+    if(!app || typeof app.id !== 'string' || typeof app.name !== 'string') continue;
+    if (!clean) { scored.push({app,score:0}); if(scored.length===500)break; continue; }
+    const nameScore = fuzzyScore(clean,app.name)*1.5;
+    const commentScore = app.comment ? wordStartScore(clean,app.comment)*0.8 : 0;
+    const keywordScore = Array.isArray(app.keywords)
+      ? app.keywords.reduce((best,k)=>Math.max(best,wordStartScore(clean,k)),0) : 0;
+    const score=Math.round(Math.max(nameScore,commentScore,keywordScore));
+    if(score>15) scored.push({app,score});
+    else if(layoutQueries.length){
+      const match=layoutMatch(layoutQueries,app.name);
+      if(match) scored.push({app,score:match.score*1.5,layoutQuery:match.layoutQuery});
+    }
+  }
+  if(clean) scored.sort(localMatchOrder);
+  return (clean?scored.slice(0,40):scored).map(({app,score,layoutQuery})=>({
+    id:'app-'+app.id,category:'app',title:app.name,subtitle:app.comment||app.exec||'',
+    icon:app.iconName||'application-x-executable',score,layoutQuery,
+    actions:[{id:'launch-app',label:'Launch '+app.name,shortcut:'Enter',data:{desktopId:app.id}}],
+    preview:{type:'app-info',content:app.comment||app.name,
+      metadata:{Name:app.name,Executable:app.exec||'',Keywords:Array.isArray(app.keywords)?app.keywords.join(', ')||'None':'None'}},
+  }));
+}
+
+test('application word-start fields cannot raise a maximum at their proven bounds', () => {
+  const entries = [
+    {id:'prefix', name:'Photo editor', comment:'Photo',keywords:['photo','editor','media']},
+    {id:'exact', name:'Photo',comment:'Photo other',keywords:['photo']},
+    {id:'substring', name:'Edit photo project',comment:'Photo',keywords:['photo']},
+    {id:'keyword-first', name:'Application',comment:'Photo',keywords:['photo','viewer','editor']},
+    {id:'keyword-last', name:'Application 2',comment:'Photo',keywords:['viewer','editor','photo']},
+    {id:'comment', name:'Application 3',comment:'Photo',keywords:['viewer']},
+    {id:'fuzzy', name:'P-h-o-t-o',comment:'Photo',keywords:['photo']},
+    {id:'sparse', name:'Sparse', comment:'comment',keywords:[,'target',,undefined,'']},
+    {id:'unicode', name:'İstanbul Café 😀',comment:'Ångström',keywords:['漢字','😀','é','e\u0301']},
+    {id:'layout',name:'Calendar',comment:'Time',keywords:['schedule']},
+    {id:'non-string-data',name:'123',comment:123,keywords:[null,123,false,undefined]},
+    {id:'cap',name:'a'.repeat(260),comment:'a'.repeat(520),keywords:['b'.repeat(520)]},
+    null,{}, {id:'invalid',name:3}
+  ];
+  const queries=['p','photo','editor','target','😀','é','e\u0301','undefined','123','null','a'.repeat(260),'b'.repeat(260),'zzzz',''];
+  for(const q of queries) assert.deepEqual(searchIndexedApps(q,entries,['calendar','browser']),eagerAppSearch(q,entries,['calendar','browser']));
+  const pool=['Visual Studio Code','Photo','Application','Café','Календар','Browser','target','photo media','editor','😀','zzzzz','漢字'];
+  let seed=0x5ca1ab1e;
+  const random=n=>{ seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
+  for(let i=0;i<160;i++){
+    const apps=Array.from({length:random(150)},(_,j)=>({id:'fixture-'+j,name:pool[random(pool.length)],comment:pool[random(pool.length)],
+      keywords:Array.from({length:random(30)},()=>pool[random(pool.length)])}));
+    const q=pool[random(pool.length)].slice(0,1+random(15));
+    assert.deepEqual(searchIndexedApps(q,apps,['calendar','browser']),eagerAppSearch(q,apps,['calendar','browser']));
+    for(const word of pool) assert.ok(wordStartScore(q,word)<=100);
+  }
+  assert.equal(wordStartScore('photo','photo'),100);
+  assert.ok(fuzzyScore('p','Photo editor')*1.5>100);
+});
+
+test('a configured alias is a lower bound, never a ceiling on the fuzzy name score', () => {
+  const alias = 'a'.repeat(32);
+  const target = {id:'alias-high.desktop',name:'a/'.repeat(31)+'a',keywords:[alias],comment:alias};
+  const rows = searchIndexedApps(alias,[target],[],{aliases:[{alias,id:'app-'+target.id}]});
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].matchedAlias,alias);
+  assert.equal(rows[0].score,Math.round(fuzzyScore(alias,target.name)*1.5));
+  assert.ok(rows[0].score>200);
+  const other = {id:'other.desktop',name:'Other app',keywords:['media'],comment:'different'};
+  const direct = searchIndexedApps('fav',[other],[],{aliases:[{alias:'fav',id:'app-'+other.id}]});
+  assert.equal(direct[0].score,200);
+  assert.equal(direct[0].matchedAlias,'fav');
 });
 
 test('app fuzzy matching preserves acronym, prefix and bounded browse behavior', () => {
@@ -514,4 +631,175 @@ test('only local file results are markable and their URI is stable across re-ran
   for (const category of ['clipboard', 'source', 'app', 'web'])
     assert.equal(selectionUri({ ...doc, category }), '');
   assert.equal(selectionUri({ ...doc, preview: { ...doc.preview, kind: 'folder' } }), '');
+});
+
+test('every file extension retains first-category classification without prototype matches', () => {
+  const groups = [
+    ['image','png jpg jpeg gif webp bmp svg avif tif tiff ico'],
+    ['video','mp4 mkv webm mov avi m4v'],
+    ['audio','mp3 flac ogg opus wav m4a aac'],
+    ['pdf','pdf'],
+    ['archive','zip tar gz xz zst 7z rar bz2'],
+    ['text','txt md json csv log conf ini toml yaml yml xml html css js mjs ts py sh qml c h cpp rs go java lua'],
+    ['document','odt doc docx rtf ods xls xlsx odp ppt pptx epub'],
+  ];
+  for (const [kind,list] of groups) for (const ext of list.split(' ')) {
+    assert.equal(fileKind('file.'+ext),kind);
+    assert.equal(fileKind('file.'+ext.toUpperCase()),kind);
+    assert.equal(fileKind('.'+ext),'other');
+    assert.equal(fileKind('..'+ext),kind);
+    assert.equal(fileKind('file.'+ext,true),'folder');
+  }
+  for (const name of ['', '.', 'file', 'file.', 'file.constructor','file.__proto__',
+    'file.toString','file.hasOwnProperty','file.unknown','file.İ','file.日','file.😀',
+    'file.png ',null,undefined,0,false,{},['file.png']]) assert.equal(fileKind(name),'other');
+  assert.equal(fileKind('file.zip','truthy'),'folder');
+});
+
+test('Quick Look uses the final path segment, preserving dotfile, trailing slash and URI rules', () => {
+  const file = (path,kind='image',category='file') => ({category,preview:{path,kind,type:'file'}});
+  for (const path of ['/fixture/archive.zip/notes.txt','/fixture/folder.jpg/.zip',
+    '/fixture/file.zip/','/fixture/a.zip//','/fixture/a.zip//notes.txt','/fixture/a.zip/Makefile',
+    '/fixture/a.zip/日%2F #.JPG']) {
+    assert.equal(quickLookUri(file(path)),selectionUri(file(path)));
+    assert.ok(quickLookUri(file(path)));
+  }
+  for(const path of ['/fixture/folder.jpg/archive.ZIP','/fixture/a.zip/word.DOCX','/fixture/a.jpg/..zip'])
+    assert.equal(quickLookUri(file(path)),'');
+  for(const path of ['/fixture/a/../b.jpg','/fixture/a/./b.jpg','//server/a.jpg','/bad\ud800.jpg','/bad\n.jpg'])
+    assert.equal(quickLookUri(file(path)),'');
+  assert.equal(quickLookUri(file('/fixture/folder.zip/a.jpg','folder')),'');
+  assert.equal(quickLookUri(file('/fixture/folder.zip/a.jpg','image','source')),'');
+});
+
+test('file classification leaves ranked file results, icons and cap unchanged', () => {
+  const entries = Array.from({length:61},(_,i)=>({
+    path:'/fixture/photo-'+i+(i%3===0?'.JPG':i%3===1?'.zip':'.unknown'),
+    name:'photo-'+i+(i%3===0?'.JPG':i%3===1?'.zip':'.unknown'),
+    folder:'/fixture',size:10+i,modified:100+i,score:999-i,directory:i===5
+  }));
+  const rows=searchFileEntries('photo',entries,'photo');
+  assert.equal(rows.length,60);
+  assert.deepEqual(rows.map(x=>x.id),entries.slice(0,60).map(x=>'file-'+x.path));
+  assert.deepEqual(rows.slice(0,6).map(x=>[x.preview.kind,x.icon]),[
+    ['image','image-x-generic'],['archive','package-x-generic'],['other',fileKindIcons.other],
+    ['image','image-x-generic'],['archive','package-x-generic'],['folder','folder']
+  ]);
+  assert.equal(rows[5].preview.size,-1);
+  assert.equal(rows[0].score,13);
+  assert.equal(rows[59].score,13-59*0.05);
+  assert.deepEqual(searchFileEntries('absent',entries,'photo'),[]);
+});
+
+test('already-ranked file results keep finder order and skip local name/depth bias', () => {
+  const valid = (i, overrides={}) => ({
+    path:'/fixture/file-'+i+'.txt', name:'unmatched '+i+'.txt', folder:'/fixture/a/b/c/d/e/f/g/h/i/j',
+    score:100-i, size:i, modified:i+10, ...overrides
+  });
+  const entries = Array.from({length:61},(_,i)=>valid(i));
+  entries[0] = valid(0,{path:'relative'});
+  entries[60] = valid(60,{score:null,name:'project.txt'});
+  const rows = searchFileEntries('project',entries,'project');
+  assert.equal(rows.length,59,'cap before filtering, no refill from index 60');
+  assert.equal(rows[0].title,'unmatched 1.txt');
+  assert.equal(rows[0].score,13);
+  assert.equal(rows[58].score,13-58*0.05);
+  assert.deepEqual(rows.map(row=>row.id),entries.slice(1,60).map(entry=>'file-'+entry.path));
+  assert.deepEqual(searchFileEntries('kind:text',entries,'kind:text').map(row=>row.id),rows.map(row=>row.id));
+  assert.deepEqual(searchFileEntries('kind:image',entries,'kind:text'),[]);
+  const unranked=[valid(0,{score:null,folder:true})];
+  assert.deepEqual(searchFileEntries('kind:text',unranked,'kind:text'),[],
+    'an advanced query without confirmed scored results remains empty even with malformed metadata');
+});
+
+test('fallback file score preserves prefix and exact capped slash-component depth', () => {
+  const folders=['', '/', '///', 'relative', '/a//b/', '日/😀', '/a/b/c/d/e/f/g/h', '/a/b/c/d/e/f/g/h/i',
+    '/a/'.repeat(500), null,undefined,0,false];
+  const names=['project.txt','a project.txt','a_project.txt','a-project.txt','aproject.txt'];
+  const entries=folders.map((folder,i)=>({path:'/fixture/id-'+i+'.txt',name:names[i%names.length],folder,size:i,modified:100+i}));
+  entries.splice(3,0,{path:'/fixture/skip.txt',name:'unmatched.txt',folder:true});
+  const rows=searchFileEntries('project',entries,'different');
+  assert.equal(rows.length,folders.length);
+  for(let i=0;i<rows.length;i++){
+    const name=names[i%names.length],start=i%5===0?3:i%5===4?0:2;
+    const depth=Math.min(9,(folders[i]||'').split('/').length);
+    assert.equal(rows[i].title,name);
+    assert.equal(rows[i].score,10+start-depth*0.1-i*0.001);
+    assert.equal(rows[i].subtitle,(folders[i]||'').slice(0,1024));
+  }
+});
+
+test('folder metadata retains existing failure path and custom split/slice behavior', () => {
+  const entry = {path:'/fixture/project.txt',name:'project.txt',score:1,folder:true};
+  assert.throws(()=>searchFileEntries('project',[entry],'project'),TypeError);
+  assert.throws(()=>searchFileEntries('project',[entry],'other'),TypeError);
+  assert.deepEqual(searchFileEntries('absent',[entry],'other'),[]);
+  let splits=0,slices=0;
+  const folder={split(sep){assert.equal(sep,'/');splits++;return Array(12).fill('a');},
+    slice(from,to){assert.equal(from,0);assert.equal(to,1024);slices++;return 'custom';}};
+  const ranked=searchFileEntries('project',[{...entry,folder}],'project')[0];
+  const fallback=searchFileEntries('project',[{...entry,folder}],'old')[0];
+  assert.equal(ranked.score,13);
+  assert.equal(fallback.score,10+3-9*0.1);
+  assert.equal(ranked.subtitle,'custom');
+  assert.equal(fallback.subtitle,'custom');
+  assert.equal(splits,2);
+  assert.equal(slices,2);
+});
+
+test('clipboard search stops reading previews after first 30 valid matches within the input cap', () => {
+  const visited = new Set();
+  const entries = Array.from({length:1050},(_,i)=>({id:String(i),isBinary:false,get preview() {
+    visited.add(i);
+    return 'synthetic match '+i;
+  }}));
+  const result=searchClipboardEntries('MATCH',entries);
+  assert.deepEqual(result.map(x=>x.id),Array.from({length:30},(_,i)=>'clip-'+i));
+  assert.deepEqual(result.map(x=>x.score),Array.from({length:30},(_,i)=>100-i));
+  assert.deepEqual([...visited],Array.from({length:30},(_,i)=>i));
+  visited.clear();assert.equal(searchClipboardEntries('',entries).length,30);
+  assert.deepEqual([...visited],Array.from({length:30},(_,i)=>i));
+  // Cap the input before matching: sparse rows at 999 count, rows after 999 never count.
+  const sparse=new Array(1010);
+  sparse[0]=null;
+  sparse[8]={id:8,preview:'match invalid id'};
+  sparse[12]={id:'12',preview:12};
+  sparse[999]={id:'999',preview:'match inside cap',isBinary:false};
+  sparse[1000]={id:'outside',get preview(){assert.fail('read beyond cap');}};
+  assert.deepEqual(searchClipboardEntries('match',sparse).map(x=>x.id),['clip-999']);
+});
+
+test('clipboard bounded selection preserves exact metadata, full-text matches, duplicates and input order', () => {
+  const longer='x'.repeat(2048)+'token';
+  const entries=[
+    {id:'a',preview:'https://www.example.test/token?q=x',isBinary:false},
+    {id:'a',preview:'TOKEN duplicate',isBinary:false},
+    {id:'b',preview:'PNG image TOKEN (10x10)',isBinary:true},
+    {id:'c',preview:longer,isBinary:false},
+    {id:'d',preview:'日 ї ToKeN 😀',isBinary:false},
+    {id:'e',preview:'not matched',isBinary:false}
+  ];
+  const before=JSON.stringify(entries);
+  const rows=searchClipboardEntries('  TOKEN  ',entries);
+  assert.deepEqual(rows.map(x=>x.id),['clip-a','clip-a','clip-b','clip-c','clip-d']);
+  assert.deepEqual(rows.map(x=>x.score),[100,99,98,97,96]);
+  assert.deepEqual([rows[0].preview.kind,rows[0].preview.host],['link','example.test']);
+  assert.equal(rows[2].preview.kind,'image');assert.equal(rows[2].preview.type,'image');
+  assert.equal(rows[3].title.length,2048);assert.equal(rows[3].preview.content.length,2048);
+  assert.deepEqual(rows[3].actions[0].data,{clipboardId:'c'});
+  assert.equal(rows[4].preview.content,'日 ї ToKeN 😀');
+  assert.equal(JSON.stringify(entries),before);
+  assert.deepEqual(searchClipboardEntries('absent',entries),[]);
+  assert.deepEqual(searchClipboardEntries('',null),[]);
+});
+
+test('clipboard provider reflects a replacement snapshot and respects cancellation', async () => {
+  const provider=createClipboardProvider([{id:'old',preview:'synthetic old marker'}]);
+  assert.equal((await provider.search('cb old'))[0].id,'clip-old');
+  provider.setEntries([{id:'new',preview:'synthetic new marker'}]);
+  assert.deepEqual(await provider.search('cb old'),[]);
+  assert.equal((await provider.search('cb new'))[0].id,'clip-new');
+  assert.deepEqual(await provider.search('cb new',{aborted:true}),[]);
+  provider.setEntries([]);
+  assert.deepEqual(await provider.search('cb'),[]);
 });

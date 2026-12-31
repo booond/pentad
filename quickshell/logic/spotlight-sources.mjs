@@ -4,6 +4,9 @@
 // validated here before it can become a result or an action.
 import { otherLayoutQueries } from './keyboard-layout.mjs';
 import { detectIntent } from './spotlight-intent.mjs';
+import { usageRanking } from './spotlight-dispatch.mjs';
+import { safeAliasCommand } from './spotlight-personalization.mjs';
+import { sourceSteamKey, pairedDesktop } from './spotlight-game-identity.mjs';
 import { isGameTool } from './game-identification.mjs';
 import { fuzzyScore, searchIndexedApps, layoutMatch, localMatchOrder } from './spotlight-providers.mjs';
 
@@ -133,7 +136,7 @@ function itemScore(query, item) {
   return Math.max(title, subtitle, keywords);
 }
 
-function sourceResult(source, item, score) {
+export function sourceResult(source, item, score) {
   return {
     id: item.id, category: 'source', source: source.id, group: source.title, title: item.title,
     subtitle: item.subtitle, icon: item.icon || source.icon, score,
@@ -169,20 +172,39 @@ export function searchSource(query, source, items, answered = '') {
     } else if (source.global && raw.length >= 2) text = raw;
     else return [];
   }
+  const limit = own || source.commands ? 100 : 8;
+  // Source items have already been validated. Listing without text assigns
+  // descending scores in source order, so only project the retained prefix.
+  if (!text) {
+    const results = [];
+    for (const item of items) {
+      if (results.length === limit) break;
+      results.push(sourceResult(source, item, 60 - results.length * 0.01));
+    }
+    return results;
+  }
   const results = [];
   for (const item of items) {
-    if (!text) { if (own || source.commands) results.push(sourceResult(source, item, 60 - results.length * 0.01)); continue; }
     const score = itemScore(text, item);
     // Sources rank below applications (which score up to 150) unless asked for by keyword.
-    if (score > 15) results.push(sourceResult(source, item, own ? score + 50 : score * 0.7));
+    if (score > 15) results.push({ item, score: own ? score + 50 : score * 0.7 });
   }
-  return results.sort((a, b) => b.score - a.score).slice(0, own || source.commands ? 100 : 8);
+  // Keep the existing sort, including runtime-specific ordering of equal scores.
+  // Only the retained items need action/preview projection. Reuse this local array.
+  if (!results.length) return results;
+  results.sort((a, b) => b.score - a.score);
+  results.length = Math.min(limit, results.length);
+  for (let i = 0; i < results.length; i++) {
+    const { item, score } = results[i];
+    results[i] = sourceResult(source, item, score);
+  }
+  return results;
 }
 
 // Launchers write desktop shortcuts for their games ("steam steam://rungameid/730"), and a game
 // source lists the same game with its art. Applications whose command opens a link that a source
 // item opens first are left out, so each game shows once.
-export function withoutSourceDuplicates(apps, itemLists) {
+export function sourceDuplicateLinks(itemLists) {
   const links = [];
   for (const items of Array.isArray(itemLists) ? itemLists : []) {
     for (const item of Array.isArray(items) ? items : []) {
@@ -191,15 +213,47 @@ export function withoutSourceDuplicates(apps, itemLists) {
       if (first?.kind === 'open' && !first.target.startsWith('/') && !/^file:/i.test(first.target)) links.push(first.target);
     }
   }
+  return links;
+}
+
+export function withoutSourceDuplicates(apps, itemLists) {
+  return withoutSourceLinks(apps, sourceDuplicateLinks(itemLists));
+}
+
+export function withoutSourceLinks(apps, links) {
   if (!links.length || !Array.isArray(apps)) return apps;
+  const byLength = Object.create(null);
+  for (const link of links) {
+    if (!byLength[link.length]) byLength[link.length] = Object.create(null);
+    byLength[link.length][link] = true;
+  }
+  const lengths = Object.keys(byLength).map(Number);
+  // A Steam library has many links of just a few lengths. Scan argument ends and
+  // look up only possible suffixes; retain the simple scan for small/mixed lists
+  // and unusually long commands. No command parsing or launch semantics change.
+  const useSuffixes = links.length >= 8 && lengths.length * 4 <= links.length;
+  function matches(exec, link) {
+    const at = exec.indexOf(link);
+    // Keep the first occurrence and exact right boundary of the original predicate.
+    return at >= 0 && /^\s?$/.test(exec.charAt(at + link.length));
+  }
+  function matchesAt(exec, end) {
+    for (const length of lengths) {
+      if (length > end) continue;
+      const link = exec.slice(end - length, end);
+      if (byLength[length][link] && matches(exec, link)) return true;
+    }
+    return false;
+  }
   return apps.filter(app => {
     const exec = String(app?.exec || '').replace(/["']/g, ' ');
-    for (const link of links) {
-      const at = exec.indexOf(link);
-      // The link must end where the argument ends: rungameid/73 is not rungameid/730.
-      if (at >= 0 && /^\s?$/.test(exec.charAt(at + link.length))) return false;
+    if (useSuffixes && exec.length <= 4096) {
+      const spaces = /\s/g;
+      let boundary;
+      while ((boundary = spaces.exec(exec)) !== null) if (matchesAt(exec, boundary.index)) return false;
+      return !matchesAt(exec, exec.length);
     }
-    return true;
+    return !links.some(link => matches(exec, link));
   });
 }
 
@@ -242,6 +296,37 @@ export function createGameAppsProvider(apps, heading = 'Games') {
       if (signal?.aborted || text === null) return Promise.resolve([]);
       return Promise.resolve(searchIndexedApps(text, list).map((result, index) =>
         Object.assign(result, { group: heading, score: text ? result.score + 50 : 60 - index * 0.01 })));
+    },
+  };
+}
+
+// Home and a short ordinary query can show a learned Steam game even when its desktop
+// shortcut does not exist. Keep the original validated source result/action, not an app fake.
+export function learnedSteamItems(items, identity, history, aliases = new Map()) {
+  const ranking = usageRanking(history);
+  return (Array.isArray(items) ? items : []).filter(item =>
+    sourceSteamKey(item) && !pairedDesktop(identity, item.id) && (ranking.preferred(item.id) || aliases.has(item.id)));
+}
+
+export function createLearnedSteamProvider(source, items, history, aliases = new Map()) {
+  const ranking = usageRanking(history);
+  return {
+    id: 'learned-steam', category: 'app',
+    matches: query => !!query.trim(),
+    browse(signal) { return Promise.resolve(signal?.aborted ? [] : items.map(item => sourceResult(source, item, 0))); },
+    search(query, signal) {
+      if (signal?.aborted) return Promise.resolve([]);
+      const rows = [];
+      for (const item of items) {
+        const alias = aliases.get(item.id);
+        const score = Math.round(Math.max(fuzzyScore(query, item.title) * 1.5, alias?.score || 0));
+        if (score > 15) {
+          const result = sourceResult(source, item, score);
+          if (alias) result.matchedAlias = alias.alias;
+          rows.push(result);
+        }
+      }
+      return Promise.resolve(rows.sort((a, b) => b.score + ranking.bonus(b.id) - a.score - ranking.bonus(a.id)).slice(0, 40));
     },
   };
 }
@@ -375,6 +460,24 @@ export function searchCommands(query, commands, translate = english) {
       icon: 'asset:material/tools/input-symbolic.svg', run: { kind: 'shell', argv, terminal: true } }, 11));
   }
   return results;
+}
+
+export function createAliasCommandsProvider(commands, aliases) {
+  return {
+    id: 'alias-commands', category: 'command',
+    matches: query => !!query.trim(),
+    search(query, signal) {
+      if (signal?.aborted) return Promise.resolve([]);
+      const rows = [];
+      for (const command of commands) {
+        const alias = aliases.get(command.id);
+        if (!alias || !safeAliasCommand(command)) continue;
+        const result = commandResult(command, alias.score);
+        result.matchedAlias = alias.alias; rows.push(result);
+      }
+      return Promise.resolve(rows);
+    },
+  };
 }
 
 export function createCommandsProvider(commands, translate = english) {
