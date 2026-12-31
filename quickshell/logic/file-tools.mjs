@@ -350,6 +350,26 @@ const QUICK = [
   { tool: 'pentad.checksum', action: 'checksum', label: 'Checksum', symbol: 'tools/fingerprint' },
 ];
 
+// Stable preset identity for other surfaces; the presentation label and translated
+// text never identify an action. Presets in QUICK contain only trusted literals.
+function quickId(entry) {
+  return entry.action + Object.keys(entry.options || {}).sort().map(key => '.' + key + '.v-' + entry.options[key]).join('');
+}
+
+// Portable Core actions/v1 discovery metadata for SETUP (not execution). The
+// sidebar remains the owner of all options, input validation and job submission.
+export function quickActionManifest(availableToolIds) {
+  const installed = new Set(availableToolIds || []);
+  return { protocol: 1, actions: QUICK.filter(entry => installed.has(entry.tool)).map(entry => {
+    const action = findAction(entry.tool, entry.action);
+    const types = action.accepts || TOOL_ACCEPTS[entry.tool];
+    return { id: quickId(entry), label: entry.label, surfaces: ['context', 'spotlight'],
+      input: { kinds: ['file'], mimeTypes: types.filter(type => type !== LOCAL_FILE),
+        minimum: action.min || 1, maximum: action.max || 100 },
+      effects: ['launch'] };
+  }) };
+}
+
 export function quickActions(items, availableToolIds, limit = 6) {
   const files = (items || []).filter(item => item.kind === 'file');
   if (!files.length || files.length !== items.length) return [];
@@ -361,7 +381,7 @@ export function quickActions(items, availableToolIds, limit = 6) {
     const accepts = TOOL_ACCEPTS[entry.tool];
     if (!action || !actionAccepts(action, files) || !files.every(item => itemTypes(item).some(type => mimeMatches(accepts, type)))) continue;
     tiles.push({ id: entry.tool + ':' + entry.action + ':' + JSON.stringify(entry.options || {}), toolId: entry.tool,
-      actionId: entry.action, options: entry.options || {}, label: entry.label, symbol: entry.symbol });
+      actionId: entry.action, options: entry.options || {}, label: entry.label, symbol: entry.symbol, portableId: quickId(entry) });
     if (tiles.length >= limit) break;
   }
   return tiles;

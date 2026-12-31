@@ -361,7 +361,8 @@ Item {
             return;
         }
         // A quick action works on what was just dropped; files picked with Add are appended.
-        if (!choice && root.toolState.preset && root.toolState.preset.toolId === id) choice = 'replace';
+        if (!choice && root.toolState.preset && root.toolState.preset.toolId === id
+                && !root.toolState.preset.confirmReplace) choice = 'replace';
         if (!choice && root.toolState.nextChoice) choice = root.toolState.nextChoice;
         root.toolState.nextChoice = '';
         if (ToolLogic.inputBytes(pending.value) > entry.manifest.tool.maxBytes) {
@@ -371,7 +372,9 @@ Item {
         if (typeof activeTool.view.acceptInput !== 'function'
             || !activeTool.view.acceptInput(pending.value, choice || '')) {
             ingressError = 'This tool could not read the supplied input; its draft is unchanged.';
-            root.toolState.preset = null;
+            // Spotlight setup must preserve both the draft and preset until
+            // the person explicitly chooses Replace or Append.
+            if (!root.toolState.preset?.confirmReplace) root.toolState.preset = null;
             return;
         }
         root.toolState.clearIngress();

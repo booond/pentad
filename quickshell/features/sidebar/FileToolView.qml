@@ -79,6 +79,14 @@ Item {
             if (merged.reason !== 'choose-replace-or-append') message = merged.reason;
             return false;
         }
+        const offered = services.toolWorkspace.preset;
+        // An explicitly chosen Spotlight preset may no longer fit after Append.
+        // Leave the draft and preset untouched rather than switching to a different action.
+        if (offered?.confirmReplace && offered.toolId === toolId
+                && !Files.availableActions(toolId, merged.files).some(action => action.id === offered.actionId)) {
+            message = tr('This action is unavailable right now.');
+            return false;
+        }
         if (fresh) jobId = '';
         setFiles(merged.files);
         // A drop on a quick-action tile arrives with the action (and options) already chosen.

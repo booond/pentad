@@ -21,6 +21,7 @@ import '../logic/bar-tools.mjs' as BarTools
 import './bar-action-effects.mjs' as BarEffects
 import '../logic/workspaces.mjs' as Workspaces
 import '../logic/spotlight-contributions.mjs' as ContributionLogic
+import '../logic/spotlight-file-actions.mjs' as FileActions
 
 QtObject {
     id: root
@@ -1224,6 +1225,22 @@ QtObject {
             request({ operation: remove ? 'delete-clip' : 'copy-clip', id: result.preview.metadata.ID }, done);
         } else request({ operation: 'copy-text', text: result.category === 'file' ? result.preview.path : result.actions[0].data.text }, done);
         return true;
+    }
+    // A selected file opens an existing tool with an explicit, non-running preset.
+    // The usual sidebar reader confirms the guessed type before any options change.
+    function openFileTool(result, id, revision) {
+        const workspace = services.toolWorkspace;
+        if (!visible || pending || choosingWindowsFor || !workspace || workspace.picked || workspace.pendingInput
+                || !services.fileInput || !services.popups || selectedResult?.id !== result?.id
+                || (services.plugins?.revision ?? 0) !== revision) return false;
+        const output = outputName;
+        if (!FileActions.fileToolInput(result, id, services.plugins?.catalog, output)) return false;
+        return handOff(() => {
+            if (workspace.picked || workspace.pendingInput || !services.fileInput
+                    || (services.plugins?.revision ?? 0) !== revision) return;
+            const input = FileActions.fileToolInput(result, id, services.plugins?.catalog, output);
+            if (input && services.popups.open('left', output)) workspace.picked = input;
+        });
     }
     // Only the selected row calls this. The left panel opens a new, unsent draft on this
     // output; the ordinary composer still owns the Send button, model selection and policy.

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQml
 import "../logic/spotlight-contributions.mjs" as Contributions
+import "../logic/spotlight-file-actions.mjs" as FileActions
 
 QtObject {
     id: root
@@ -11,6 +12,10 @@ QtObject {
         && !services.safeMode && !services.preview
     readonly property string targetId: host.selectedResult?.id || ''
     readonly property int policyRevision: registry?.revision ?? 0
+    readonly property int toolRevision: services.plugins?.revision ?? 0
+    readonly property bool fileToolsReady: active && !!services.fileInput && !!services.toolWorkspace
+        && !services.toolWorkspace.picked && !services.toolWorkspace.pendingInput && !!services.popups
+    onToolRevisionChanged: ++selectionEpoch
     property int selectionEpoch: 0
     onTargetIdChanged: ++selectionEpoch
     property var sent: null
@@ -33,10 +38,13 @@ QtObject {
     }
     function rowsFor(result, fresh = false) {
         // Activation always resolves the current registry again, independent of display caches.
-        return Contributions.rowsFor(result, { active, profileEnabled: host.launchProfilesEnabled,
+        const extensions = Contributions.rowsFor(result, { active, profileEnabled: host.launchProfilesEnabled,
             profileRevision: host.launchLinks?.routes?.revision, registry, registryEpoch: policyRevision, token: host.session.token(),
             text: source => services.text(source),
             catalogFor: fresh ? null : catalogForKind });
+        const builtinFiles = fileToolsReady ? FileActions.fileToolRows(result, {catalog: services.plugins?.catalog,
+            revision: toolRevision, token: host.session.token(), text: (source, args) => services.text(source, args)}) : [];
+        return builtinFiles.concat(extensions);
     }
     function arm(offered, at, selectOnPress) {
         if (!active || !['results', 'actions'].includes(host.page) || !offered || !Number.isInteger(at)) return null;
@@ -51,7 +59,10 @@ QtObject {
         const result = host.selectedResult;
         const row = rowsFor(result, true).find(item => Contributions.sameOffer(item, receipt.row));
         if (!row) return false;
-        if (!row.ownerId) return row.id === 'launch-profiles' && host.showLaunchProfiles();
+        if (!row.ownerId) {
+            if (row.id.startsWith(FileActions.providerId + '/')) return host.openFileTool(result, row.id, row.revision);
+            return row.id === 'launch-profiles' && host.showLaunchProfiles();
+        }
         const context = Contributions.contextFor(row, result);
         if (!context || receipt.registry !== registry) return false;
         if (!registry.invokeAction(row.ownerId, row.actionId, context, row.revision)) {
