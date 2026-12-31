@@ -548,7 +548,7 @@ Item {
                     // saved when the result was text or the helper returned no output.
                     strong: true
                     note: [job.outputs.length === 1 ? job.outputs[0].name : (job.inputs.length === 1 ? job.inputs[0].name : ''),
-                        job.text ? root.t(done.completeText ? 'Copied' : 'Saved text preview only') : Jobs.jobFacts(job, root.plural)].filter(Boolean).join(' · ')
+                        job.text ? root.t(done.completeText ? 'Ready' : 'Saved text preview only') : Jobs.jobFacts(job, root.plural)].filter(Boolean).join(' · ')
                     at: job.finishedAt
                     pinEdge: stashButton.feedbackActive
                     focusPolicy: Preview.previewUri(done.job.outputs[0]) || !!done.job.text ? Qt.TabFocus : Qt.NoFocus

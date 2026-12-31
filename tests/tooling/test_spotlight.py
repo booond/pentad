@@ -89,14 +89,16 @@ class SpotlightPortsTest(unittest.TestCase):
                             'with open(os.environ["COPY_LOG"], "wb") as target: target.write(data)\n'
                             'sys.exit(int(os.environ["COPY_STATUS"]))\n')
             fake.chmod(0o755)
+            text = '--Україна\r\n😀' * 10000
+            self.assertGreater(len(text.encode()), 128 * 1024)
             for status in ('0', '1'):
                 with patch.dict(os.environ, {'PATH': directory, 'COPY_LOG': str(log), 'COPY_STATUS': status}):
                     result = subprocess.run([sys.executable, str(Path(spotlight.__file__)), '--state-root', directory,
                                              '--emoji-data', str(Path(directory) / 'unused.json')],
-                                            input=json.dumps({'operation': 'copy-text', 'text': 'two words'}), text=True,
+                                            input=json.dumps({'operation': 'copy-text', 'text': text}, ensure_ascii=False), text=True,
                                             capture_output=True, timeout=4, check=True)
                     self.assertEqual(json.loads(result.stdout)['ok'], status == '0')
-                    self.assertEqual(log.read_bytes(), b'two words')
+                    self.assertEqual(log.read_bytes(), text.encode())
 
     def test_clipboard_text_preview_returns_full_lines_and_counts(self):
         with patch.object(spotlight, 'command', return_value='перший\nsecond\n'.encode()) as command:

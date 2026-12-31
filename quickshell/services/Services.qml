@@ -478,6 +478,7 @@ QtObject {
     }
     // Text tools on the selection, run by hotkeys (logic/instant-text.mjs).
     readonly property InstantText instantText: InstantText {
+        writeText: function(text, done) { return container.spotlight.copyPlainText(text, done); }
         desktop: container.desktop
         fileTools: container.fileTools
         i18n: container.i18n
@@ -515,6 +516,7 @@ QtObject {
         worker: container.worker
     }
     readonly property Jobs jobs: Jobs {
+        writeText: function(text, done) { return container.spotlight.copyPlainText(text, done); }
         fileTools: container.fileTools
         text: (source, args) => container.text(source, args)
         plural: (count, one, other, args) => container.plural(count, one, other, args)

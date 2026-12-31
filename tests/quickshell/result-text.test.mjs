@@ -82,6 +82,6 @@ test('actual file view prevents text handoff and labels incomplete display, Acti
   assert.match(qml,/Only a text preview is available/);
   assert.match(qml,/root\.completeTextResult \? 'Copy' : 'Copy preview'/);
   const activity=fs.readFileSync(new URL('../../quickshell/features/sidebar/ActivityFeed.qml',import.meta.url),'utf8');
-  assert.match(activity,/done\.completeText \? 'Copied' : 'Saved text preview only'/);
+  assert.match(activity,/done\.completeText \? 'Ready' : 'Saved text preview only'/);
   assert.match(activity,/done\.copyTextResult \? root\.jobs\.copyText/);
 });

@@ -316,7 +316,7 @@ export function jobPresentation(job, jobs, now, text = english, plural = english
       const ago = agoText(now - job.finishedAt, text, plural);
       if (job.text) {
         const complete = completeArchivedText(job);
-        return { title: text('Text from {name}', { name }), state: text(complete ? 'Copied' : 'Saved text preview only'),
+        return { title: text('Text from {name}', { name }), state: text(complete ? 'Ready' : 'Saved text preview only'),
           tone: 'success', action: !complete && job.outputs.length ? 'show' : 'copy',
           detail: join([doneDetail(job, plural), ago]) };
       }
