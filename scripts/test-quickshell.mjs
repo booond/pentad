@@ -124,7 +124,7 @@ export async function main(args = process.argv.slice(2)) {
         await mkdir(helpers, { recursive: true, mode: 0o700 });
         await Promise.all((scenario === 'worker' ? ['pentad_worker.py', 'pentad_worker_cache.py', 'pentad_worker_system.py', 'pentad_file_tool.py', 'pentad_tool_core.py', 'pentad_tool_pdf.py', 'pentad_tool_image.py', 'pentad_tools_barcode_client.py', 'pentad_tool_heif.py', 'pentad_tool_media.py', 'pentad_tool_speech.py', 'pentad_tool_archive.py']
           : scenario === 'sidebar-tools' ? ['pentad_read_input.py'] : scenario === 'sidebar-file-tools' ? ['pentad_read_input.py', 'pentad_file_tool.py', 'pentad_tool_core.py', 'pentad_tool_pdf.py', 'pentad_tool_image.py', 'pentad_tools_barcode_client.py', 'pentad_tool_heif.py', 'pentad_tool_media.py', 'pentad_tool_speech.py', 'pentad_tool_archive.py', 'pentad_shelf_preview.py'] : scenario === 'shelf-files' ? ['pentad_shelf_preview.py', 'pentad_tool_core.py']
-          : scenario === 'shelf' || scenario === 'stash-window' ? ['pentad_shelf_content.py', 'pentad_shelf_preview.py', 'pentad_tool_core.py'] : scenario === 'bar-tools-ui' ? ['pentad_screenshot.py', 'pentad_screenshot_regions.py', 'pentad-files.py', 'pentad_files.py'] : scenario === 'wallpaper' ? ['pentad_recolor_wallpaper.py'] : scenario === 'spotlight-service' || scenario === 'spotlight' ? ['pentad_spotlight.py', 'pentad_files.py'] : ['pentad-files.py', 'pentad_files.py', 'pentad_lyrics_cache.py']).map((name) =>
+          : scenario === 'shelf' || scenario === 'stash-window' ? ['pentad_shelf_content.py', 'pentad_shelf_preview.py', 'pentad_tool_core.py'] : scenario === 'bar-tools-ui' ? ['pentad_screenshot.py', 'pentad_screenshot_regions.py', 'pentad-files.py', 'pentad_files.py', 'pentad_file_tool.py', 'pentad_tool_core.py', 'pentad_tool_pdf.py', 'pentad_tool_image.py', 'pentad_tools_barcode_client.py', 'pentad_tool_heif.py', 'pentad_tool_media.py', 'pentad_tool_speech.py', 'pentad_tool_archive.py'] : scenario === 'wallpaper' ? ['pentad_recolor_wallpaper.py'] : scenario === 'spotlight-service' || scenario === 'spotlight' ? ['pentad_spotlight.py', 'pentad_files.py'] : ['pentad-files.py', 'pentad_files.py', 'pentad_lyrics_cache.py']).map((name) =>
           cp(path.join(repo, 'tools', name), path.join(helpers, name))));
         // The shelf service talks to the clipboard through this helper; the fixture gets a recording fake.
         if (scenario === 'shelf' || scenario === 'stash-window')
@@ -164,7 +164,7 @@ print(json.dumps(data))
           await chmod(file, 0o700);
         }
       }
-      if (scenario === 'sidebar-tools' || scenario === 'sidebar-file-tools') {
+      if (scenario === 'sidebar-tools' || scenario === 'sidebar-file-tools' || scenario === 'bar-tools-ui') {
         // Exercise the real client process lifecycle without installing an unreleased owner.
         // This deterministic test double is not a QR renderer and never ships in the runtime.
         fakeBin = path.join(scratch, 'fake-bin');
@@ -375,6 +375,7 @@ print(json.dumps(data))
           PENTAD_REPLAY_MISSING_CONTROL: process.env.PENTAD_REPLAY_MISSING_CONTROL === '1' ? '1' : '',
         } : {}),
         ...(scenario === 'stash-window' ? { PENTAD_FAKE_OPEN: '1' } : {}),
+        ...(scenario === 'bar-tools-ui' ? { PENTAD_QR_FIXTURE_TEXT: '' } : {}),
         LANG: 'C.UTF-8',
       };
       if (process.env.PENTAD_HEADLESS === '1') {

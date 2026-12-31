@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A deterministic protocol test double; the SVG is not a scannable QR code."""
 import json
+import os
 import sys
 import time
 
@@ -16,9 +17,10 @@ elif sys.argv[1:] == ["run", "--protocol", "1"]:
     data = json.load(sys.stdin)
     if data.get("operation") != "image.barcode" or len(data.get("inputs", [])) != 1:
         sys.exit(2)
+    text = os.environ.get("PENTAD_QR_FIXTURE_TEXT", "pentad fixture")
     print(json.dumps({"ok": True, "outputs": [], "truncated": False, "codes": [
-        {"type": "QR-Code", "inputIndex": 0, "bounds": None, "text": "pentad fixture"}
-    ]}))
+        {"type": "QR-Code", "inputIndex": 0, "bounds": None, "text": text}
+    ] if text else []}))
 elif sys.argv[1:] == ["qr", "--protocol", "1"]:
     data = json.load(sys.stdin)
     if data.get("operation") != "preview":

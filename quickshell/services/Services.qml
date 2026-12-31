@@ -112,6 +112,8 @@ QtObject {
         safeMode: container.safeMode
         screenshotController: container.screenshot
         worker: container.worker
+        barcodeHelperPath: container.config.helperPath.replace(/pentad-files\.py$/, 'pentad_file_tool.py')
+        writeQrText: function(text, done) { return container.spotlight.copyPlainText(text, done); }
         barTools: container.config.documents.layout.barTools || null
         telemetryEnabled: container.config.documents.layout.widgets.some(function(widget) {
             return widget.enabled && widget.moduleId === 'pentad.telemetry';
