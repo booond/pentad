@@ -71,10 +71,13 @@ def log(value):
         out.write(value + "\n")
 if args == ["list"]:
     log("tools-list")
-    print(json.dumps({"protocol": 2 if mode == "incompatible" else 1, "operations": [
+    catalog = {"protocol": 2 if mode == "incompatible" else 1, "operations": [
         {"id": "image.barcode", "minimum": 1, "maximum": 20, "readOnly": True,
          "missing": [], "optionFields": [{"id": "qrOnly", "kind": "boolean"}]}
-    ]}))
+    ]}
+    if mode != "legacy":
+        catalog["version"] = "bad version" if mode == "bad-version" else "0.1.0-fixture"
+    print(json.dumps(catalog))
 elif args == ["--version"]:
     log("tools-version")
     print("0.1.0-fixture")
@@ -443,7 +446,7 @@ class OtherOpTests(WorkerTestCase):
                                                      {'type': 'EAN-13', 'text': 'hello\r\nworld\n '}]})
         self.assertTrue(process.call(2, 'image.barcode', {'uri': uri(picture)})['cached'])
         self.assertEqual(len(self.log('tools-list')), 1)
-        self.assertEqual(len(self.log('tools-version')), 1)
+        self.assertEqual(len(self.log('tools-version')), 0)
         self.assertEqual(len(self.log('tools-run')), 1)
         self.assertEqual(self.log('unexpected-zbar'), [])
         # Replacing the backend invalidates the probe and result key.
@@ -456,6 +459,18 @@ class OtherOpTests(WorkerTestCase):
         self.assertEqual(process.call(4, 'image.barcode', {'uri': uri(self.image('blank.png', 'blank'))})['value'], {'codes': []})
         process.close()
         self.assertEqual(self.scratch_dirs(), [])
+
+    def test_legacy_owner_version_probe_only_if_field_is_absent(self):
+        picture = self.image('legacy.png','legacy')
+        process = self.start(FAKE_TOOLS_MODE='legacy')
+        self.assertTrue(process.call(1, 'image.barcode', {'uri': uri(picture)})['ok'])
+        self.assertTrue(process.call(2, 'image.barcode', {'uri': uri(picture)})['cached'])
+        process.close()
+        self.assertEqual(len(self.log('tools-version')), 1)
+        process = self.start(FAKE_TOOLS_MODE='bad-version')
+        self.assertEqual(process.call(1, 'image.barcode', {'uri': uri(picture)})['reason'], 'unavailable')
+        process.close()
+        self.assertEqual(len(self.log('tools-version')), 1)
 
     def test_barcode_binary_is_explicit_and_never_cached(self):
         process = self.start(FAKE_TOOLS_MODE='binary')
@@ -518,7 +533,7 @@ class OtherOpTests(WorkerTestCase):
             self.assertTrue(process.result(ident)['ok'])
         process.close()
         self.assertEqual(len(self.log('tools-list')), 1)
-        self.assertEqual(len(self.log('tools-version')), 1)
+        self.assertEqual(len(self.log('tools-version')), 0)
         self.assertEqual(len(self.log('tools-run')), 3)
 
     def test_barcode_timeout_discards_nested_work_and_late_reply(self):

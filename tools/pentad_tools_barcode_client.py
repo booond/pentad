@@ -70,6 +70,12 @@ def _invoke(argv, cwd, timeout, *, stdin=None, max_output=MAX_OUTPUT, probing=Fa
     return out
 
 
+def _version(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9][A-Za-z0-9.+-]{0,80}', value):
+        raise _unavailable()
+    return value
+
+
 def _catalog(raw):
     try:
         data = json.loads(raw)
@@ -90,7 +96,8 @@ def _catalog(raw):
         fields = [field for field in item['optionFields'] if isinstance(field, dict) and field.get('id') == 'qrOnly']
         if len(fields) != 1 or fields[0].get('kind') != 'boolean':
             raise ValueError()
-        return item['maximum']
+        version = _version(data['version']) if 'version' in data else None
+        return item['maximum'], version
     except (ValueError, TypeError, RecursionError, UnicodeError):
         raise _unavailable() from None
 
@@ -114,14 +121,14 @@ def backend():
             _probe_lock.wait(0.05)
     try:
         executable = identity[0][0]
-        maximum = _catalog(_invoke([executable, 'list'], None, 4, max_output=MAX_CATALOG, probing=True))
-        version = _invoke([executable, '--version'], None, 4, max_output=256, probing=True)
-        try:
-            value = version.decode('ascii').strip()
-            if not re.fullmatch(r'[0-9][A-Za-z0-9.+-]{0,80}', value):
-                raise ValueError()
-        except (ValueError, UnicodeError):
-            raise _unavailable() from None
+        maximum, value = _catalog(_invoke([executable, 'list'], None, 4, max_output=MAX_CATALOG, probing=True))
+        if value is None:
+            # Protocol-1 owners shipped before additive version discovery.
+            version = _invoke([executable, '--version'], None, 4, max_output=256, probing=True)
+            try:
+                value = _version(version.decode('ascii').strip())
+            except UnicodeError:
+                raise _unavailable() from None
         if identity != (_identity('pentad-tools'), _identity('zbarimg')):
             raise _unavailable()
         fingerprint = hashlib.sha256(json.dumps([identity, value], separators=(',', ':')).encode()).hexdigest()
