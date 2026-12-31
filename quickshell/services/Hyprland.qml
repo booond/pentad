@@ -384,7 +384,7 @@ QtObject {
                 ? String((compositor.activeToplevel.lastIpcObject || ({ })).class || '') : '' };
     }
 
-    function nativeClientRows() {
+    function nativeClientRows(identitiesOnly) {
         var rows = [];
         var objects = [];
         var addresses = [];
@@ -394,9 +394,12 @@ QtObject {
             if (!toplevel) continue;
             var address = canonicalAddress(toplevel.address);
             if (!address) continue;
-            var details = toplevel.lastIpcObject || ({ });
+            var details = identitiesOnly ? null : toplevel.lastIpcObject || ({ });
             var workspace = toplevel.workspace;
             if (!workspace) continue;
+            objects.push(toplevel);
+            addresses.push(address);
+            if (identitiesOnly) continue;
             var workspaceId = workspaceIdForNative(workspace);
             rows.push({ address: address, workspace: { id: workspaceId },
                 monitor: toplevel.monitor ? String(toplevel.monitor.name || '') : '',
@@ -410,8 +413,6 @@ QtObject {
                     ? nativeSequence(details.grouped) : undefined,
                 group: nativeSequence(details.group),
                 focusHistoryID: typeof details.focusHistoryID === 'number' ? details.focusHistoryID : -1 });
-            objects.push(toplevel);
-            addresses.push(address);
         }
         return { rows: rows, objects: objects, addresses: addresses };
     }
@@ -489,7 +490,8 @@ QtObject {
     function refreshNativeIdentities(nativeRows) {
         var cache = overviewCache;
         cache.identityQueued = false;
-        var nativeData = nativeRows || nativeClientRows();
+        // Identity refreshes have no use for row geometry, titles or grouping metadata.
+        var nativeData = nativeRows || nativeClientRows(true);
         if (!compositor.monitors.values.length) {
             identityTracker.clear();
             cache.lastActiveInstanceId = '';

@@ -376,3 +376,60 @@ test('keyboard layout cannot cancel structural refresh or authorize a recycled a
   flush();
   assert.equal(c.activationSnapshot().kind, 'unavailable');
 });
+
+test('identity-only refresh reads no row metadata and preserves the full row filter', () => {
+  const { c, native } = fixture();
+  const valid = native.hyprland.toplevels.values;
+  const duplicate = native.window(' 0XA ', 300);
+  const special = native.window('c', 700);
+  special.workspace = { id: -10, name: 'special:notes' };
+  const withoutWorkspace = native.window('0xd', 200);
+  withoutWorkspace.workspace = null;
+  const invalid = native.window('not-an-address', 200);
+  native.hyprland.toplevels.values = [null, valid[0], invalid, withoutWorkspace, duplicate, valid[1], special];
+  let reads = 0;
+  for (const window of [...valid, duplicate, special, invalid, withoutWorkspace]) {
+    const details = window.lastIpcObject;
+    Object.defineProperty(window, 'lastIpcObject', { get() { reads++; return details; } });
+  }
+  const full = c.nativeClientRows();
+  assert.equal(reads, 5, 'full row gathering retains the original metadata read order');
+  reads = 0;
+  const identity = c.nativeClientRows(true);
+  assert.equal(reads, 0);
+  assert.deepEqual([...identity.rows], []);
+  assert.deepEqual([...identity.addresses], ['0xa', '0xa', '0xb', '0xc']);
+  assert.deepEqual([...identity.addresses], [...full.addresses]);
+  assert.deepEqual([...identity.objects], [...full.objects]);
+  assert.equal(full.rows[3].workspace.id, 'special:notes');
+  c.refreshNativeIdentities();
+  assert.equal(reads, 0);
+  assert.ok(c.overviewCache.identities.byAddress['0xa']);
+  assert.ok(c.overviewCache.identities.byAddress['0xb']);
+  assert.ok(c.overviewCache.identities.byAddress['0xc']);
+  assert.equal(c.overviewCache.identities.byAddress['0xd'], undefined);
+  const again = c.nativeClientRows();
+  assert.equal(JSON.stringify(again.rows), JSON.stringify(full.rows));
+});
+
+test('precomputed full rows are reused and identity refresh keeps recycled targets distinct', () => {
+  const { c, native } = fixture();
+  const full = c.nativeClientRows();
+  const before = c.nativeClientRows;
+  let collections = 0;
+  c.nativeClientRows = (...args) => { collections++; return before(...args); };
+  c.refreshNativeIdentities(full);
+  assert.equal(collections, 0);
+  const original = c.overviewCache.identities.byAddress['0xa'];
+  const replacement = native.window('0xa', 570);
+  native.hyprland.toplevels.values = [replacement, native.hyprland.toplevels.values[1]];
+  native.hyprland.activeToplevel = replacement;
+  native.workspace.toplevels.values = native.hyprland.toplevels.values;
+  c.refreshNativeIdentities();
+  assert.equal(collections, 1);
+  assert.notEqual(c.overviewCache.identities.byAddress['0xa'], original);
+  const visible = c.currentOverviewSnapshot();
+  assert.equal(collections, 2);
+  assert.equal(visible.value.clients.find(client => client.address === '0xa').instanceId, c.overviewCache.identities.byAddress['0xa']);
+  assert.equal(visible.value.clients.find(client => client.address === '0xa').x, 570);
+});
