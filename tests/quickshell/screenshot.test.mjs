@@ -471,3 +471,16 @@ test('brush chunk filtering matches a full stroke reference across short, long, 
     assert.equal(hitTest(doc, point, tolerance), expected(point, tolerance), 'query ' + i);
   }
 });
+
+test('prepared cubic segments preserve endpoint tangent angles for directional caps', () => {
+  const cases = [
+    { type: 'line', x: 10, y: 20, width: 90, height: 0, points: [] },
+    { type: 'arrow', x: 100, y: 140, width: -90, height: -30, points: [{ x: 60, y: 60 }, { x: 40, y: 155 }] },
+    { type: 'line', x: 10, y: 20, width: 0, height: 0, points: [{ x: 10, y: 20 }] },
+    { type: 'arrow', x: 10, y: 20, width: 90, height: 0, points: [{ x: 100, y: 20 }] },
+  ];
+  for (const path of cases) {
+    const segments = pathSegments(path);
+    for (const atStart of [true, false]) assert.equal(pathEndAngle(path, atStart, segments), pathEndAngle(path, atStart));
+  }
+});

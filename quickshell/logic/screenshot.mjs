@@ -150,8 +150,7 @@ export function segmentPoint(segment, t) {
 
 // Direction in which the path arrives at its end (or leaves its start, reversed), as an angle.
 // A cap is drawn along it. Falls back to the chord when a control point sits on the end.
-export function pathEndAngle(annotation, atStart = false) {
-  const segments = pathSegments(annotation);
+export function pathEndAngle(annotation, atStart = false, segments = pathSegments(annotation)) {
   const s = atStart ? segments[0] : segments[segments.length - 1];
   const tip = atStart ? s.a : s.b;
   for (const from of atStart ? [s.c1, s.c2, s.b] : [s.c2, s.c1, s.a]) {
