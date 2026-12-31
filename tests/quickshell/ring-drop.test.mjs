@@ -133,3 +133,24 @@ test('pinned Images keeps its direction and accepts either the file or an outer 
   assert.equal(selected.toolId, target.toolId);
   assert.equal(Drops.dropTarget(Ring.pick(0, -115, pinned, 0), pinned, 0, -115), null);
 });
+
+test('scaled window coordinates keep the drop hit gate aligned with the visible sectors', () => {
+  const source=readFileSync(new URL('../../quickshell/shell/RingWindow.qml',import.meta.url),'utf8');
+  const group={kind:'group',items:[{kind:'action',id:'tool-example.photo'}]};
+  const grouped=Drops.dropSlots([group],actions,entries,image,true,[]);
+  for(const [w,h] of [[1920,1080],[320,200],[360,800],[800,320]]) {
+    const geometryScale=Ring.geometryScaleFor(w,h);
+    const centre=Ring.centreFor(w/2,h/2,w,h,geometryScale);
+    const window={width:w,height:h,geometryScale,centre,origin:centre,placed:true,armed:true,
+      dropMode:true,interacted:false,choice:{slot:0,sub:-1,group:0},slots:grouped};
+    const context=vm.createContext({window,Ring,Drops,Qt:{point:(x,y)=>({x,y})}});
+    for(const match of source.matchAll(/^    function (\w+)\(([^\n]*)\) \{(.*?)^    \}/gms))
+      window[match[1]]=vm.runInContext(`(function(${match[2]}) {${match[3]}})`,context);
+    for(const [x,y] of [[0,-148],[42,-142],[0,0],[0,-75],[0,-195],[0,-115],[0,-175],[0,-177]]) {
+      window.choice={slot:0,sub:-1,group:0};
+      const expected=Drops.dropTarget(Ring.pick(x,y,grouped,0),grouped,x,y);
+      const result=window.targetAt({x:centre.x+x*geometryScale,y:centre.y+y*geometryScale});
+      assert.equal(result,expected,JSON.stringify({w,h,x,y,geometryScale}));
+    }
+  }
+});

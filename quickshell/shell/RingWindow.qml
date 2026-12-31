@@ -32,6 +32,7 @@ PanelWindow {
     // Where the pointer was when the ring opened, and the ring's centre (pulled in from the edges).
     property point origin: Qt.point(0, 0)
     property point centre: Qt.point(0, 0)
+    property real geometryScale: 1
     property bool placed: false
     property bool interacted: false
     // The pointer has left the spot the ring opened on. A ring pulled in from an edge does not
@@ -77,9 +78,11 @@ PanelWindow {
     function reposition() {
         if (!window.placed)
             return;
-        const placement = Ring.placementFor(window.origin, window.width, window.height, window.interacted);
+        const scale = Ring.geometryScaleFor(window.width, window.height);
+        const placement = Ring.placementFor(window.origin, window.width, window.height, window.interacted, scale);
         if (!placement)
             return;
+        window.geometryScale = scale;
         window.centre = Qt.point(placement.centre.x, placement.centre.y);
         window.armed = placement.armed;
     }
@@ -97,7 +100,7 @@ PanelWindow {
                 return;
             window.armed = true;
         }
-        window.choice = Ring.pick(x - window.centre.x, y - window.centre.y, window.slots, window.choice.group);
+        window.choice = Ring.pick((x - window.centre.x) / window.geometryScale, (y - window.centre.y) / window.geometryScale, window.slots, window.choice.group);
     }
     function fire(item) {
         window.interacted = true;
@@ -257,7 +260,7 @@ PanelWindow {
     }
     function targetAt(drag) {
         window.point(drag.x, drag.y);
-        const item = Drops.dropTarget(window.choice, window.slots, drag.x - window.centre.x, drag.y - window.centre.y);
+        const item = Drops.dropTarget(window.choice, window.slots, (drag.x - window.centre.x) / window.geometryScale, (drag.y - window.centre.y) / window.geometryScale);
         if (!item && window.choice.group < 0)
             window.choice = { slot: -1, sub: -1, group: -1 };
         return item;
@@ -404,6 +407,7 @@ PanelWindow {
         y: Math.round(window.centre.y - height / 2)
         visible: window.placed
         viewport: Qt.rect(-view.x, -view.y, window.width, window.height)
+        geometryScale: window.geometryScale
         services: window.services
         slots: window.slots
         actions: window.ring.actions

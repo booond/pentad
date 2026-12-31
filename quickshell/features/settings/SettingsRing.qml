@@ -166,7 +166,7 @@ Item {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
                 onClicked: mouse => {
-                    const dx = mouse.x - width / 2, dy = mouse.y - height / 2;
+                    const dx = (mouse.x - width / 2) / preview.geometryScale, dy = (mouse.y - height / 2) / preview.geometryScale;
                     const picked = Geometry.pick(dx, dy, root.slots, preview.openGroup);
                     if (picked.group >= 0 && picked.group === root.selected && picked.sub >= 0) {
                         editor.child = picked.sub;

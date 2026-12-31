@@ -19,6 +19,7 @@ export const pick = Interaction.pick;
 export const placeAt = Interaction.placeAt;
 export const chosen = Interaction.chosen;
 export const centreFor = Interaction.centreFor;
+export const geometryScaleFor = Interaction.geometryScaleFor;
 export const labelPlace = Interaction.labelPlace;
 export const keyboardBack = Interaction.keyboardBack;
 
@@ -293,9 +294,9 @@ export function cursorOnScreen(cursor, screen) {
 }
 
 // A late layer configure may correct the initial clamp, but must never move a ring in use.
-export function placementFor(origin, width, height, interacted) {
+export function placementFor(origin, width, height, interacted, scale = 1) {
   if (!origin || interacted || width <= 0 || height <= 0) return null;
-  const centre = centreFor(origin.x, origin.y, width, height);
+  const centre = centreFor(origin.x, origin.y, width, height, scale);
   return { centre: centre, armed: centre.x === Math.round(origin.x) && centre.y === Math.round(origin.y) };
 }
 
