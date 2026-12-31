@@ -249,3 +249,18 @@ test('shared Ring keyboard traversal respects Shell action and compositor readin
     assert.equal(host.keyboardReady(slots[1],actions,false),false);
     assert.equal(host.keyboardReady(slots[4],actions,false),true);
 });
+
+test('pinned Ring label layout stays inside the logical viewport', async () => {
+    const owner = await import('../../quickshell/logic/vendor/ring-interaction-v1.mjs');
+    const viewport = { x: -0.75, y: 0.25, width: 800, height: 360 };
+    for (const centre of [{ x: 184, y: 180 }, { x: 616, y: 180 }]) {
+        for (let i = 0; i < 8; i++) {
+            const place = owner.labelPlace(owner.slotAngle(i), owner.GEOMETRY.subOuter);
+            const label = owner.labelLayout(centre, place, owner.GEOMETRY.subOuter, 700, 32, viewport);
+            assert.ok(label.width <= 360);
+            assert.ok(label.x >= viewport.x + 4 && label.y >= viewport.y + 4);
+            assert.ok(label.x + label.width <= viewport.x + viewport.width - 4);
+            assert.ok(label.y + label.height <= viewport.y + viewport.height - 4);
+        }
+    }
+});

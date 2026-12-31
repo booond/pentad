@@ -19,6 +19,7 @@ Item {
     // { slot, sub, group } as Geometry.pick returns it.
     property var choice: ({ slot: -1, sub: -1, group: -1 })
     property point centre: Qt.point(width / 2, height / 2)
+    property rect viewport: Qt.rect(0, 0, width, height)
     // False while the ring is closed: pieces shrink towards the centre and fade.
     property bool shown: true
     // The editor: empty places show as faint pieces to click, and `selected` keeps its rim lit.
@@ -263,28 +264,57 @@ Item {
     // The name of the choice, and its key when it has one.
     Rectangle {
         id: label
-        visible: root.showLabel && root.shown && !!root.named
-        readonly property string side: root.labelPlace.side
-        x: Math.round(root.centre.x + root.labelPlace.x - (side === 'left' ? width : side === 'right' ? 0 : width / 2))
-        y: Math.round(root.centre.y + root.labelPlace.y - (side === 'above' ? height : side === 'below' ? 0 : height / 2))
-        width: labelRow.implicitWidth + 2 * (Metrics.space3 + 2)
-        height: Metrics.space6
+        visible: root.showLabel && root.shown && !!root.named && width > 0 && height > 0
+        readonly property real horizontalPadding: Metrics.space3 + 2
+        readonly property real textGap: Metrics.space2 + 2
+        // TextMetrics remains measurable even when the constrained Text starts at
+        // width zero. Keep the ink overhang as well as the advance.
+        readonly property real nameNatural: Math.max(nameText.implicitWidth, nameMetrics.advanceWidth + 1)
+        readonly property real shortcutNatural: Math.max(shortcutText.implicitWidth, shortcutMetrics.advanceWidth + 1)
+        readonly property real naturalWidth: nameNatural + (shortcutText.text !== '' ? textGap + shortcutNatural : 0)
+        readonly property var layout: Geometry.labelLayout(root.centre, root.labelPlace,
+            root.openGroup >= 0 ? root.geometry.subOuter : root.geometry.outer,
+            naturalWidth + 2 * horizontalPadding, Metrics.space6, root.viewport)
+        readonly property real bodyWidth: Math.max(0, width - 2 * horizontalPadding)
+        readonly property real shortcutWidth: shortcutText.text === '' || bodyWidth <= textGap ? 0
+            : Math.min(shortcutNatural, naturalWidth <= bodyWidth ? bodyWidth : bodyWidth * 0.4)
+        x: layout.x
+        y: layout.y
+        width: layout.width
+        height: layout.height
+        clip: true
         radius: Metrics.radiusPill
         color: Theme.tokens.surface
+        TextMetrics {
+            id: nameMetrics
+            font: nameText.font
+            text: nameText.text
+        }
+        TextMetrics {
+            id: shortcutMetrics
+            font: shortcutText.font
+            text: shortcutText.text
+        }
         Row {
             id: labelRow
             anchors.centerIn: parent
-            spacing: Metrics.space2 + 2
+            spacing: label.textGap
             PentadText {
+                id: nameText
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(label.nameNatural, Math.max(0, label.bodyWidth - (shortcutText.visible ? label.shortcutWidth + label.textGap : 0)))
+                elide: Text.ElideRight
                 text: root.named ? root.nameOf(root.named) : ''
                 font.weight: Font.Medium
                 color: Theme.tokens.textStrong
                 wrapMode: Text.NoWrap
             }
             PentadText {
+                id: shortcutText
                 anchors.verticalCenter: parent.verticalCenter
-                visible: text !== ''
+                visible: text !== '' && label.bodyWidth > label.textGap
+                width: label.shortcutWidth
+                elide: Text.ElideRight
                 text: root.keyOf(root.named)
                 role: "caption"
                 color: Theme.tokens.textMuted
