@@ -19,7 +19,8 @@ Item {
     required property string toolId
     required property var accepts
     property var controller: null
-    property bool canAppendInput: !(running && services.toolWorkspace.pendingInput?.qrExportRevision !== undefined)
+    property bool canAppendInput: !(running && (services.toolWorkspace.pendingInput?.qrExportRevision !== undefined
+        || services.toolWorkspace.pendingInput?.resultRevision !== undefined))
     property var files: []
     property string actionId: ''
     property var options: ({})
@@ -55,11 +56,9 @@ Item {
     }
     readonly property var outputs: result && result.outputs ? result.outputs : []
     readonly property var handoffItems: Files.outputItems(result)
-    readonly property var handoffTargets: handoffItems.length
-        ? Tools.compatibleTools(Tools.toolEntries(services.plugins.catalog), handoffItems).map(entry => entry.manifest.id) : []
+    readonly property var handoffTargets: services.toolWorkspace.resultTargets(handoffItems, services.plugins.catalog, context.outputId, toolId)
     readonly property var textItem: ({ kind: 'text', mimeType: 'text/plain', value: result && result.text || '', compatibleTypes: ['text/plain'] })
-    readonly property var textTargets: result && result.text
-        ? Tools.compatibleTools(Tools.toolEntries(services.plugins.catalog), [textItem]).map(entry => entry.manifest.id) : []
+    readonly property var textTargets: services.toolWorkspace.resultTargets([textItem], services.plugins.catalog, context.outputId, toolId)
     implicitWidth: 330
     implicitHeight: content.implicitHeight
 
@@ -71,8 +70,10 @@ Item {
             : I18n.english.plural(count, one, other, args);
     }
     function acceptInput(items, choice) {
-        // A named QR export is not a request to replace an active job's draft.
-        if (services.toolWorkspace.pendingInput?.qrExportRevision !== undefined && running && choice !== 'replace') return false;
+        // Explicit result offers do not replace an active job's draft until
+        // the user chooses Replace. The old job stays in Activity.
+        if ((services.toolWorkspace.pendingInput?.qrExportRevision !== undefined
+                || services.toolWorkspace.pendingInput?.resultRevision !== undefined) && running && choice !== 'replace') return false;
         if (running && !jobs) { message = 'Wait for the current job or cancel it.'; return false; }
         // New files while a job runs start over: the job stays in the Activity feed.
         const fresh = running;
@@ -492,7 +493,7 @@ Item {
             services: root.services
             result: root.result
             handoffTargets: root.handoffTargets
-            onUseElsewhere: root.services.toolWorkspace.receive(root.handoffItems, root.handoffTargets, '')
+            onUseElsewhere: root.services.toolWorkspace.offerResult(root.handoffItems, root.services.plugins.catalog, root.services.plugins.revision, root.context.outputId, root.toolId)
             onDismissed: { root.result = null; root.save(); }
         }
         Caption {
@@ -580,7 +581,7 @@ Item {
                 PentadButton {
                     text: root.tr('Use in another tool')
                     visible: root.textTargets.length > 0
-                    onClicked: root.services.toolWorkspace.receive([root.textItem], root.textTargets, '')
+                    onClicked: root.services.toolWorkspace.offerResult([root.textItem], root.services.plugins.catalog, root.services.plugins.revision, root.context.outputId, root.toolId)
                 }
             }
         }

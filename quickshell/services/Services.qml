@@ -484,7 +484,7 @@ QtObject {
         preview: container.preview
         safeMode: container.safeMode
     }
-    readonly property ToolWorkspace toolWorkspace: ToolWorkspace {}
+    readonly property ToolWorkspace toolWorkspace: ToolWorkspace { resultOffersEnabled: !container.preview && !container.safeMode }
     readonly property FileInput fileInput: FileInput {
         helperPath: container.config.helperPath.replace(/pentad-files\.py$/, 'pentad_read_input.py')
         worker: container.worker

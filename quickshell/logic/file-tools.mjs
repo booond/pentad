@@ -1,6 +1,6 @@
 import { english } from './i18n.mjs';
 import { geometryProblem, outputSize } from './image-geometry.mjs';
-import { mimeMatches, toolEntries, compatibleTools } from './tool-catalog.mjs';
+import { mimeMatches, toolEntries, compatibleTools, parseUriList } from './tool-catalog.mjs';
 import { utf8Length } from './worker-protocol.mjs';
 
 // Declarative actions for the sidebar file tools. Each action names an operation of
@@ -302,6 +302,57 @@ export function outputItems(result) {
   return ((result && result.outputs) || []).filter(item => item.kind === 'file')
     .map(item => ({ kind: 'file', uri: item.uri, name: item.name, mimeType: item.mimeType, sizeBytes: item.sizeBytes,
       compatibleTypes: [item.mimeType, LOCAL_FILE] }));
+}
+
+// Named result handoffs contain either actual local file references or inline
+// text. Rebuild only the narrow input fields and derive compatible destinations
+// from the current catalog (not the displayed row or a caller's target list).
+export function prepareResultHandoff(catalog, input) {
+  const empty = {items:[], targets:[]};
+  if (!Array.isArray(input) || !input.length || input.length > 100) return empty;
+  const files = input.every(item => item?.kind === 'file' && item.value === undefined);
+  const items = [];
+  for (const item of input) {
+    if (files) {
+      if (typeof item.uri !== 'string' || item.uri.length > 4096 || /[\r\n\0]/.test(item.uri)
+          || /[?#]/.test(item.uri) || typeof item.mimeType !== 'string'
+          || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(item.mimeType)) return empty;
+      try { if (decodeURIComponent(item.uri).includes('\0')) return empty; } catch (error) { return empty; }
+      const parsed = parseUriList(item.uri);
+      if (!parsed.ok || parsed.items.length !== 1 || parsed.items[0].kind !== 'file' || parsed.items[0].uri !== item.uri) return empty;
+      items.push({kind:'file',uri:item.uri,name:fileName(item.uri),mimeType:item.mimeType,
+        sizeBytes:Number.isFinite(item.sizeBytes) ? item.sizeBytes : -1,
+        compatibleTypes:[item.mimeType,LOCAL_FILE]});
+    } else {
+      if (!item || !['text','json','url','color'].includes(item.kind) || item.uri !== undefined
+          || typeof item.value !== 'string' || !item.value.length || item.value.length > 262144
+          || typeof item.mimeType !== 'string' || !/^(?:text\/[a-z0-9.+-]+|application\/(?:json|yaml))$/i.test(item.mimeType)) return empty;
+      items.push({kind:item.kind,mimeType:item.mimeType,value:item.value,
+        compatibleTypes:item.mimeType === 'text/plain' ? ['text/plain'] : [item.mimeType,'text/plain']});
+    }
+  }
+  const entries = toolEntries(catalog);
+  const unique = entries.filter(entry => entry.builtin === true && entries.filter(other => other.manifest.id === entry.manifest.id).length === 1
+    && (entry.manifest.tool.execution === 'local'
+      // The existing built-in Chat and Translate acceptInput methods only stage
+      // text; sending or translating requires another explicit user action.
+      || (!files && (entry.manifest.id === 'pentad.chat' && entry.manifest.tool.execution === 'ai'
+        || entry.manifest.id === 'pentad.translate' && entry.manifest.tool.execution === 'network'))));
+  const targets = compatibleTools(unique, items).filter(entry => files
+    ? fileToolIds.includes(entry.manifest.id) && mergeFiles([],items,entry.manifest.tool.accepts).ok
+        && !(entry.manifest.id === 'pentad.image-text' && items.some(item => item.mimeType === 'image/svg+xml'))
+    : !fileToolIds.includes(entry.manifest.id)).map(entry => entry.manifest.id);
+  return targets.length ? {items,targets} : empty;
+}
+
+// Finished Activity results already represent published outputs. No extra
+// file copy or hidden export; the selected operation validates its inputs.
+export function jobHandoffItems(job) {
+  if (job?.state !== 'done') return [];
+  const files = outputItems(job);
+  if (files.length) return files;
+  return typeof job.text === 'string' && job.text.length
+    ? [{kind:'text',mimeType:'text/plain',value:job.text,compatibleTypes:['text/plain']}] : [];
 }
 
 // A QR preview is inline SVG, not a local file. Only a successful explicit

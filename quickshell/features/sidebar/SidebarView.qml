@@ -93,6 +93,16 @@ Item {
         onDropped: function(drop) { root.dropOnTile(drop, null, entry); }
     }
 
+    function currentResultOffer() {
+        const pending = root.toolState.pendingInput;
+        const id = root.toolState.selectedTool;
+        if (pending?.resultRevision === undefined || !id || root.toolState.deliveryOutput !== root.outputId) return true;
+        if (!root.services.preview && !root.services.safeMode && pending.resultRevision === root.services.plugins.revision
+                && Files.prepareResultHandoff(root.services.plugins.catalog, pending.value).targets.includes(id)) return true;
+        root.toolState.clearIngress();
+        ingressError = root.tr('This action is unavailable right now.');
+        return false;
+    }
     function currentQrExport() {
         const pending = root.toolState.pendingInput;
         const id = root.toolState.selectedTool;
@@ -252,6 +262,8 @@ Item {
     // Pressing a tile opens its tool; with pending input it delivers that input, as a drop would.
     function openTile(tile) {
         const pending = root.toolState.pendingInput;
+        if ((pending?.qrExportRevision !== undefined || pending?.resultRevision !== undefined)
+                && (tile.actionId || root.toolState.deliveryOutput !== root.outputId || !pending.compatibleIds.includes(tile.toolId))) return;
         const deliver = !!pending && pending.compatibleIds.indexOf(tile.toolId) >= 0;
         root.toolState.preset = tile.actionId ? { toolId: tile.toolId, actionId: tile.actionId, options: tile.options || {} } : null;
         root.toolState.selectTool(tile.toolId, deliver);
@@ -359,6 +371,7 @@ Item {
     function receivingView(view) { return view && view.instanceId === root.activeInstanceId; }
     function applyIncoming(choice) {
         if (root.toolState.pendingInput?.qrExportRevision !== undefined && !root.currentQrExport()) return;
+        if (root.toolState.pendingInput?.resultRevision !== undefined && !root.currentResultOffer()) return;
         const pending = root.toolState.pendingInput;
         const id = root.toolState.selectedTool;
         if (!pending || !id || pending.compatibleIds.indexOf(id) < 0

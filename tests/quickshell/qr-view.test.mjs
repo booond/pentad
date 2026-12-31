@@ -359,8 +359,8 @@ test('actual local QR file targets match FileToolView input, not a forged or inl
 test('workspace offer refuses a busy ingress and the receiving drawer rechecks source output and catalog',async()=>{
   const workspaceQml=await readFile(new URL('../../quickshell/services/ToolWorkspace.qml',import.meta.url),'utf8');
   const sidebarQml=await readFile(new URL('../../quickshell/features/sidebar/SidebarView.qml',import.meta.url),'utf8');
-  const source=workspaceQml.match(/^    function (?:canOfferQrExport|offerQrExport)\(.*?^    }/gms).join('\n');
-  const w=vm.createContext({selectedTool:'pentad.qr',picked:null,pendingInput:{old:true},preset:null,
+  const source=workspaceQml.match(/^    function (?:canOfferResult|stageResultOffer|canOfferQrExport|offerQrExport)\(.*?^    }/gms).join('\n');
+  const w=vm.createContext({resultOffersEnabled:true,selectedTool:'pentad.qr',picked:null,pendingInput:{old:true},preset:null,
     requestedAction:null,requestedAssistantThread:null,exports:0,deliveryOutput:'',nextChoice:'',ingressMessage:'',
     searchQuery:'old search',catalogView:'favorites',catalogCategory:'Text',catalogScrollY:50});
   vm.runInContext(source,w);

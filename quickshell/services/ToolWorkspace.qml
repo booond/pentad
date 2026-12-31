@@ -1,3 +1,4 @@
+import "../logic/file-tools.mjs" as Files
 import QtQuick
 
 QtObject {
@@ -68,14 +69,17 @@ QtObject {
         return id;
     }
 
-    // A real, explicitly saved QR file can open the compatible local catalog.
-    // The source view owns its read; no pending offer is displaced.
-    function canOfferQrExport(outputId) {
-        return !!outputId && selectedTool === 'pentad.qr' && !picked && !pendingInput
+    // Built-in, explicitly selected results share the same ingress ownership.
+    // No new service reference is exposed through the public widget object.
+    property bool resultOffersEnabled: true
+    function canOfferResult(outputId, sourceId) {
+        return resultOffersEnabled && !!outputId && selectedTool === sourceId && !picked && !pendingInput
             && !preset && !requestedAction && !requestedAssistantThread && exports === 0;
     }
-    function offerQrExport(item, compatibleIds, format, outputId, revision) {
-        if (!canOfferQrExport(outputId) || !item || !compatibleIds.length || !Number.isInteger(revision)) return false;
+    function resultTargets(items, catalog, outputId, sourceId) {
+        return canOfferResult(outputId, sourceId) ? Files.prepareResultHandoff(catalog, items).targets : [];
+    }
+    function stageResultOffer(input, outputId) {
         deliveryOutput = outputId;
         nextChoice = '';
         ingressMessage = '';
@@ -83,9 +87,25 @@ QtObject {
         catalogView = 'all';
         catalogCategory = '';
         catalogScrollY = 0;
-        pendingInput = {value:[item], compatibleIds, targetId:'', qrExportFormat:format, qrExportRevision:revision};
+        pendingInput = input;
         selectedTool = '';
         return true;
+    }
+    function offerResult(items, catalog, revision, outputId, sourceId) {
+        if (!canOfferResult(outputId, sourceId) || !Number.isInteger(revision)) return false;
+        const offer = Files.prepareResultHandoff(catalog, items);
+        if (!offer.targets.length) return false;
+        return stageResultOffer({value:offer.items, compatibleIds:offer.targets, targetId:'', resultRevision:revision}, outputId);
+    }
+
+    // QR already read the explicitly saved file and confirmed its exact format.
+    // Keep that narrow eligibility check, but reuse the same state transition.
+    function canOfferQrExport(outputId) {
+        return canOfferResult(outputId, 'pentad.qr');
+    }
+    function offerQrExport(item, compatibleIds, format, outputId, revision) {
+        if (!canOfferQrExport(outputId) || !item || !compatibleIds.length || !Number.isInteger(revision)) return false;
+        return stageResultOffer({value:[item], compatibleIds, targetId:'', qrExportFormat:format, qrExportRevision:revision}, outputId);
     }
 
     // Counts showActivity() requests: every left panel turns to its Activity feed on a new one. A panel

@@ -34,6 +34,13 @@ Item {
     property string noticeSession: ''
     property string sessionNotice: ''
     property int requestSerial: 0
+    function offerJobResult(id) {
+        const job = root.jobs?.find?.(id);
+        const workspace = root.services.toolWorkspace;
+        if (!job || !workspace || !root.services.plugins || root.services.preview || root.services.safeMode) return false;
+        return workspace.offerResult(Files.jobHandoffItems(job), root.services.plugins.catalog,
+            root.services.plugins.revision, root.outputId, '');
+    }
     function dismissReview() { review = null; }
     function resultMessage(reason) {
         if (reason === 'busy') return t('A settings save is still running. Try again.');
@@ -510,6 +517,8 @@ Item {
                     readonly property var view: Jobs.jobPresentation(job, [], root.now, root.t, root.plural) || ({})
                     readonly property var shown: job.outputs.length ? job.outputs[0] : job.inputs[0] || null
                     readonly property bool hasFiles: job.outputs.length > 0
+                    readonly property var resultTargets: (done.lineHovered || done.focusWithin) && root.services.plugins && root.services.toolWorkspace
+                        ? root.services.toolWorkspace.resultTargets(Files.jobHandoffItems(job), root.services.plugins.catalog, root.outputId, '') : []
                     title: job.text ? view.title : root.t(job.label) || view.title || ''
                     // Action first, actual file/result underneath; do not imply a file was
                     // saved when the result was text or the helper returned no output.
@@ -518,7 +527,7 @@ Item {
                         job.text ? root.t('Copied') : Jobs.jobFacts(job, root.plural)].filter(Boolean).join(' · ')
                     at: job.finishedAt
                     pinEdge: stashButton.feedbackActive
-                    focusPolicy: Preview.previewUri(done.job.outputs[0]) ? Qt.TabFocus : Qt.NoFocus
+                    focusPolicy: Preview.previewUri(done.job.outputs[0]) || !!done.job.text ? Qt.TabFocus : Qt.NoFocus
                     Keys.onPressed: event => {
                         if (!done.activeFocus || event.modifiers !== Qt.NoModifier || !done.hasFiles) return;
                         if (event.key === Qt.Key_Space) {
@@ -566,6 +575,13 @@ Item {
                             symbol: done.job.text ? 'screenshot/content-copy' : 'tools/folder-open'
                             accessibleName: done.job.text ? root.t('Copy') : root.t('Show in folder')
                             onClicked: done.job.text ? root.jobs.copyText(done.job.text) : Qt.openUrlExternally(Files.parentUri(done.job.outputs[0].uri))
+                        },
+                        EdgeButton {
+                            objectName: 'activity-use-in-tool'
+                            visible: done.resultTargets.length > 0
+                            symbol: 'tools/input'
+                            accessibleName: root.t('Use in another tool')
+                            onClicked: root.offerJobResult(done.job.id)
                         },
                         EdgeButton {
                             objectName: 'activity-remove'
