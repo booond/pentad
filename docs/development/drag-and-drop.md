@@ -168,6 +168,8 @@ node --test tests/quickshell/file-tools.test.mjs tests/quickshell/text-tools.tes
 node scripts/test-quickshell-headless.mjs --scenario sidebar-file-tools --report /tmp/pentad-sidebar-file-tools.json
 ```
 
+QR code has **Save and use in another tool** alongside the usual PNG/SVG save and Copy SVG actions. The native Save dialog chooses the actual file; after the installed Tools renderer reports successful publication, the ordinary local file reader verifies the saved reference. The catalog offers only compatible built-in local file tools (PNG: Images, Image text, Archive, Checksum; SVG: Images, Archive, Checksum, when installed). It never passes an inline SVG preview to a file-only tool, creates a hidden export, or runs a second operation automatically. Cancel or refusal leaves the explicitly saved file intact. Another pending input is never displaced; a running destination requires Replace before changing its draft.
+
 The headless scenario drops staged fixtures through the real sidebar and checks PDF page extraction, state across tool switches, password protection and a wrong password, rejection of an image on the PDF tool, WebP conversion, QR reading, ZIP extraction, checksum comparison and each text tool. Video jobs, OCR with real scans and the FileDialog picker are covered only by the helper tests or need a manual check.
 
 ## Sidebar drag mode

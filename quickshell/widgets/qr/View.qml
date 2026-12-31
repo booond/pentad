@@ -4,6 +4,8 @@ import Quickshell.Io
 import qs.components
 import qs.theme
 import "../../logic/tool-catalog.mjs" as Tools
+import "../../logic/file-tools.mjs" as Files
+import "../../logic/local-file-uri.mjs" as LocalFile
 
 Item {
     id: root
@@ -55,6 +57,11 @@ Item {
     property bool canAppendInput: true
     readonly property int maxBytes: 4096
     property int saveRevision: -1
+    property bool saveHandoff: false
+    property var exportHandoff: null
+    property var readHandoff: null
+    property string handoffRequest: ''
+    readonly property bool canHandoff: handoffAvailable() && Files.qrExportTargets(services.plugins?.catalog, saveFormat).length > 0
     property string exportInput: ''
     property string exportPath: ''
     property bool exporting: false
@@ -74,6 +81,7 @@ Item {
         return true;
     }
     function invalidateCode() {
+        cancelHandoffRead();
         sourceRevision++;
         again = false;
         message = '';
@@ -276,11 +284,32 @@ Item {
             root.finishGeneration(code, status);
         }
     }
-    function saveOrCancel() {
-        if (exporting) {
+    function handoffAvailable() {
+        return visible && !services.preview && !services.safeMode && !context.preview
+            && context.slot === 'sidebar-left' && !!services.fileInput
+            && services.toolWorkspace?.canOfferQrExport?.(context.outputId) === true;
+    }
+    function handoffCurrent(receipt) {
+        return receipt && handoffAvailable() && receipt.revision === sourceRevision
+            && receipt.outputId === context.outputId && receipt.catalogRevision === services.plugins?.revision
+            && receipt.format === saveFormat && (receipt.format !== 'PNG' || receipt.scale === pngScale);
+    }
+    function cancelHandoffRead() {
+        const request = handoffRequest;
+        handoffRequest = '';
+        readHandoff = null;
+        if (request) services.fileInput?.cancel(request);
+    }
+    function saveOrCancel(handoff = false) {
+        if (handoff && (!canHandoff || exporting || handoffRequest || saveRevision >= 0)) return;
+        if (handoffRequest) {
+            cancelHandoffRead();
+            message = services.text('QR image saved. Handoff cancelled.');
+        } else if (exporting) {
             exportCancelled = true;
             exportProcess.signal(15);
-        } else if (svg) {
+        } else if (svg && saveRevision < 0) {
+            saveHandoff = handoff === true;
             saveRevision = sourceRevision;
             saveChoice = saveFormat;
             saveScaleChoice = pngScale;
@@ -289,7 +318,9 @@ Item {
     }
     function beginExport(uri) {
         const revision = saveRevision;
+        const handoff = saveHandoff;
         saveRevision = -1;
+        saveHandoff = false;
         if (exporting)
             return;
         if (revision !== sourceRevision || !svg || !cachedMatrix) {
@@ -311,6 +342,8 @@ Item {
             message = services.text('Choose a PNG or SVG file.');
             return;
         }
+        exportHandoff = handoff && handoffAvailable() ? {revision, outputId:context.outputId,
+            catalogRevision:services.plugins.revision, format:saveChoice,scale:saveScaleChoice,uri:LocalFile.fileUri(exportPath)} : null;
         exportInput = JSON.stringify({ operation: 'save', format: extension[1].toUpperCase(), output: exportPath,
                 matrix: cachedMatrix, foreground: madeForeground, background: madeBackground, shape: madeShape,
                 frame: madeFrame, scale: saveScaleChoice, eye: madeEye, gradient: madeGradient,
@@ -326,8 +359,39 @@ Item {
             return;
         exporting = false;
         exportInput = '';
-        message = exportCancelled ? services.text('QR export cancelled.') : code === 0 && status === 0 ? services.text('QR image saved.') : services.text('Could not save the QR image.');
+        const receipt = exportHandoff;
+        exportHandoff = null;
+        const saved = !exportCancelled && code === 0 && status === 0;
+        message = exportCancelled ? services.text('QR export cancelled.') : saved ? services.text('QR image saved.') : services.text('Could not save the QR image.');
+        if (!saved || !receipt || !handoffCurrent(receipt)) return;
+        // The canonical owner publishes atomically and reports ok only after save.
+        try {
+            if (JSON.parse(exportProcess.stdout.text || '').ok !== true) return;
+        } catch (error) { return; }
+        readHandoff = receipt;
+        handoffRequest = services.fileInput.readUris([receipt.uri], 262144);
+        if (!handoffRequest) {
+            readHandoff = null;
+            message = services.text('QR image saved, but could not open it in a tool.');
+        }
     }
+    function finishHandoffRead(request, reply) {
+        if (!handoffRequest || request !== handoffRequest) return;
+        const receipt = readHandoff;
+        handoffRequest = '';
+        readHandoff = null;
+        if (!handoffCurrent(receipt)) return;
+        const item = Files.qrExportFile(receipt.uri, receipt.format, reply);
+        const targets = Files.qrExportTargets(services.plugins.catalog, receipt.format);
+        if (!item || !targets.length || !services.toolWorkspace.offerQrExport(item, targets, receipt.format, receipt.outputId, receipt.catalogRevision))
+            message = services.text('QR image saved, but could not open it in a tool.');
+    }
+    Connections {
+        target: root.services.fileInput || null
+        function onCommandFinished(requestId, result) { root.finishHandoffRead(requestId, result); }
+    }
+    onVisibleChanged: if (!visible) cancelHandoffRead()
+    Component.onDestruction: cancelHandoffRead()
     Process {
         id: exportProcess
         command: ['pentad-tools', 'qr', '--protocol', '1']
@@ -368,12 +432,12 @@ Item {
     }
     FileDialog {
         id: saveDialog
-        title: root.services.text('Save QR code')
+        title: root.services.text(root.saveHandoff ? 'Save QR code and use in another tool' : 'Save QR code')
         fileMode: FileDialog.SaveFile
         nameFilters: root.saveChoice === 'PNG' ? ['PNG image (*.png)'] : ['SVG image (*.svg)']
         defaultSuffix: root.saveChoice.toLowerCase()
         onAccepted: root.beginExport(String(selectedFile))
-        onRejected: root.saveRevision = -1
+        onRejected: { root.saveRevision = -1; root.saveHandoff = false; }
     }
     // The code follows the text as it is typed, a moment after the last key.
     Timer {
@@ -615,8 +679,8 @@ Item {
         PentadActionBar {
             objectName: 'qr-actions'
             width: parent.width
-            primaryText: root.toolsState === 'unavailable' ? root.services.text('Retry') : root.exporting ? root.services.text('Cancel save') : root.saveFormat === 'PNG' ? root.services.text('Save PNG') : root.services.text('Save SVG')
-            primaryEnabled: root.toolsState === 'unavailable' || root.exporting || !!root.svg
+            primaryText: root.toolsState === 'unavailable' ? root.services.text('Retry') : root.handoffRequest ? root.services.text('Cancel handoff') : root.exporting ? root.services.text('Cancel save') : root.saveFormat === 'PNG' ? root.services.text('Save PNG') : root.services.text('Save SVG')
+            primaryEnabled: root.toolsState === 'unavailable' || root.exporting || !!root.handoffRequest || !!root.svg
             actions: [
                 {
                     id: 'copy',
@@ -627,8 +691,8 @@ Item {
                 {
                     id: 'handoff',
                     symbol: 'tools/input',
-                    name: root.services.text('Use in another tool'),
-                    enabled: !!root.svg && root.resultTargets.length > 0
+                    name: root.services.text('Save and use in another tool'),
+                    enabled: !!root.svg && root.canHandoff && !root.exporting && !root.handoffRequest && root.saveRevision < 0
                 }
             ]
             onPrimaryClicked: root.toolsState === 'unavailable' ? root.discoverTools() : root.saveOrCancel()
@@ -642,17 +706,10 @@ Item {
                     clipboard.deselect();
                     root.message = root.services.text('SVG copied.');
                 } else if (id === 'handoff')
-                    root.services.toolWorkspace.receive([root.resultItem], root.resultTargets, '');
+                    root.saveOrCancel(true);
             }
         }
     }
     readonly property int modules: Tools.qrModules(root.shownSvg)
     readonly property int pngPixels: Tools.qrPngPixels(root.svg, root.pngScale)
-    readonly property var resultItem: ({
-            kind: 'image',
-            mimeType: 'image/svg+xml',
-            value: root.svg,
-            compatibleTypes: ['image/svg+xml']
-        })
-    readonly property var resultTargets: Tools.compatibleTools(Tools.toolEntries(root.services.plugins.catalog), [root.resultItem]).map(entry => entry.manifest.id)
 }

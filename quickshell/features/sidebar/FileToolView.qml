@@ -19,7 +19,7 @@ Item {
     required property string toolId
     required property var accepts
     property var controller: null
-    property bool canAppendInput: true
+    property bool canAppendInput: !(running && services.toolWorkspace.pendingInput?.qrExportRevision !== undefined)
     property var files: []
     property string actionId: ''
     property var options: ({})
@@ -71,6 +71,8 @@ Item {
             : I18n.english.plural(count, one, other, args);
     }
     function acceptInput(items, choice) {
+        // A named QR export is not a request to replace an active job's draft.
+        if (services.toolWorkspace.pendingInput?.qrExportRevision !== undefined && running && choice !== 'replace') return false;
         if (running && !jobs) { message = 'Wait for the current job or cancel it.'; return false; }
         // New files while a job runs start over: the job stays in the Activity feed.
         const fresh = running;

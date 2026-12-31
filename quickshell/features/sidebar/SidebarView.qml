@@ -93,6 +93,16 @@ Item {
         onDropped: function(drop) { root.dropOnTile(drop, null, entry); }
     }
 
+    function currentQrExport() {
+        const pending = root.toolState.pendingInput;
+        const id = root.toolState.selectedTool;
+        if (pending?.qrExportRevision === undefined || !id || root.toolState.deliveryOutput !== root.outputId) return true;
+        if (!root.services.preview && !root.services.safeMode && pending.qrExportRevision === root.services.plugins.revision
+                && Files.qrExportTargets(root.services.plugins.catalog, pending.qrExportFormat).includes(id)) return true;
+        root.toolState.clearIngress();
+        ingressError = root.tr('This action is unavailable right now.');
+        return false;
+    }
     function tr(source, args) { return typeof root.services.text === 'function' ? root.services.text(source, args) : I18n.english.text(source, args); }
     function offer(drag, accepted) {
         drag.accepted = accepted;
@@ -348,6 +358,7 @@ Item {
     // PluginHost loads arbitrary widget components; every view is created for one instance.
     function receivingView(view) { return view && view.instanceId === root.activeInstanceId; }
     function applyIncoming(choice) {
+        if (root.toolState.pendingInput?.qrExportRevision !== undefined && !root.currentQrExport()) return;
         const pending = root.toolState.pendingInput;
         const id = root.toolState.selectedTool;
         if (!pending || !id || pending.compatibleIds.indexOf(id) < 0

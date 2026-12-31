@@ -1,6 +1,6 @@
 import { english } from './i18n.mjs';
 import { geometryProblem, outputSize } from './image-geometry.mjs';
-import { mimeMatches } from './tool-catalog.mjs';
+import { mimeMatches, toolEntries, compatibleTools } from './tool-catalog.mjs';
 import { utf8Length } from './worker-protocol.mjs';
 
 // Declarative actions for the sidebar file tools. Each action names an operation of
@@ -302,6 +302,31 @@ export function outputItems(result) {
   return ((result && result.outputs) || []).filter(item => item.kind === 'file')
     .map(item => ({ kind: 'file', uri: item.uri, name: item.name, mimeType: item.mimeType, sizeBytes: item.sizeBytes,
       compatibleTypes: [item.mimeType, LOCAL_FILE] }));
+}
+
+// A QR preview is inline SVG, not a local file. Only a successful explicit
+// export can become a file handoff. Keep the destinations local and built-in.
+export function qrExportTargets(catalog, format) {
+  const mimeType = format === 'PNG' ? 'image/png' : format === 'SVG' ? 'image/svg+xml' : '';
+  if (!mimeType) return [];
+  const entries = toolEntries(catalog);
+  const local = entries.filter(entry => entry.builtin === true && entry.manifest.tool.execution === 'local'
+    && fileToolIds.includes(entry.manifest.id) && entries.filter(other => other.manifest.id === entry.manifest.id).length === 1
+    // OCR/QR scanning's file chooser does not accept SVG. PNG does.
+    && !(format === 'SVG' && entry.manifest.id === 'pentad.image-text'));
+  return compatibleTools(local, [{kind:'file', mimeType, compatibleTypes:[mimeType, LOCAL_FILE]}])
+    .map(entry => entry.manifest.id);
+}
+
+export function qrExportFile(uri, format, reply) {
+  const mimeType = format === 'PNG' ? 'image/png' : format === 'SVG' ? 'image/svg+xml' : '';
+  const item = reply?.items?.[0];
+  if (!mimeType || typeof uri !== 'string' || !uri.startsWith('file:///') || reply?.ok !== true
+      || reply.items?.length !== 1 || item?.kind !== 'file' || item.uri !== uri
+      || item.mimeType !== mimeType || !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes <= 0
+      || item.value !== undefined) return null;
+  return {kind:'file',uri,mimeType,name:item.name || fileName(uri),sizeBytes:item.sizeBytes,
+    compatibleTypes:[mimeType,LOCAL_FILE]};
 }
 
 // --- Drop-time quick actions -------------------------------------------------

@@ -68,6 +68,26 @@ QtObject {
         return id;
     }
 
+    // A real, explicitly saved QR file can open the compatible local catalog.
+    // The source view owns its read; no pending offer is displaced.
+    function canOfferQrExport(outputId) {
+        return !!outputId && selectedTool === 'pentad.qr' && !picked && !pendingInput
+            && !preset && !requestedAction && !requestedAssistantThread && exports === 0;
+    }
+    function offerQrExport(item, compatibleIds, format, outputId, revision) {
+        if (!canOfferQrExport(outputId) || !item || !compatibleIds.length || !Number.isInteger(revision)) return false;
+        deliveryOutput = outputId;
+        nextChoice = '';
+        ingressMessage = '';
+        searchQuery = '';
+        catalogView = 'all';
+        catalogCategory = '';
+        catalogScrollY = 0;
+        pendingInput = {value:[item], compatibleIds, targetId:'', qrExportFormat:format, qrExportRevision:revision};
+        selectedTool = '';
+        return true;
+    }
+
     // Counts showActivity() requests: every left panel turns to its Activity feed on a new one. A panel
     // built just after the request (the popup opens it) reads activityRequestedAt instead.
     property int activityRequest: 0
