@@ -356,6 +356,18 @@ function quickId(entry) {
   return entry.action + Object.keys(entry.options || {}).sort().map(key => '.' + key + '.v-' + entry.options[key]).join('');
 }
 
+function quickTile(entry) {
+  return { id: entry.tool + ':' + entry.action + ':' + JSON.stringify(entry.options || {}), toolId: entry.tool,
+    actionId: entry.action, options: entry.options || {}, label: entry.label, symbol: entry.symbol, portableId: quickId(entry) };
+}
+
+// Static, ordered presentation descriptors; transport discovery does not copy
+// the curated preset catalog or make these options executable on its own.
+export function quickActionTiles(availableToolIds) {
+  const installed = new Set(availableToolIds || []);
+  return QUICK.filter(entry => installed.has(entry.tool)).map(quickTile);
+}
+
 // Portable Core actions/v1 discovery metadata for SETUP (not execution). The
 // sidebar remains the owner of all options, input validation and job submission.
 export function quickActionManifest(availableToolIds) {
@@ -380,8 +392,7 @@ export function quickActions(items, availableToolIds, limit = 6) {
     const action = findAction(entry.tool, entry.action);
     const accepts = TOOL_ACCEPTS[entry.tool];
     if (!action || !actionAccepts(action, files) || !files.every(item => itemTypes(item).some(type => mimeMatches(accepts, type)))) continue;
-    tiles.push({ id: entry.tool + ':' + entry.action + ':' + JSON.stringify(entry.options || {}), toolId: entry.tool,
-      actionId: entry.action, options: entry.options || {}, label: entry.label, symbol: entry.symbol, portableId: quickId(entry) });
+    tiles.push(quickTile(entry));
     if (tiles.length >= limit) break;
   }
   return tiles;

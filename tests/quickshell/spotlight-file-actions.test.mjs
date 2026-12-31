@@ -8,7 +8,7 @@ import { fileToolRows, fileToolInput, providerId } from '../../quickshell/logic/
 import { selectionUri } from '../../quickshell/logic/spotlight-providers.mjs';
 import { sameOffer } from '../../quickshell/logic/spotlight-contributions.mjs';
 
-const catalog = Object.fromEntries(fileToolIds.map(id=>[id,{manifest:{id,name:id,tool:{},allowedSlots:['sidebar-left']}}]));
+const catalog = Object.fromEntries(fileToolIds.map(id=>[id,{builtin:true,manifest:{id,name:id,tool:{},allowedSlots:['sidebar-left']}}]));
 const hit = path => ({id:'file-'+path,category:'file',preview:{type:'file',path},actions:[{id:'open-file',data:{path}}]});
 const args = {catalog,revision:7,token:{session:1,revision:2},text:(s,args)=>args?s.replace('{action}',args.action):s};
 
