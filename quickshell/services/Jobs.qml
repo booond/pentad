@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import '../logic/jobs.mjs' as Model
+import '../logic/result-text.mjs' as ResultText
 
 // Tool jobs, apart from the tool views that start them: what is working, what waits for a free
 // slot and what has finished. FileTools runs each job; this service decides when it starts, keeps
@@ -67,7 +68,7 @@ QtObject {
             delete left[jobId];
             progress = left;
         }
-        if (result && result.ok === true && result.text) copyText(result.text);
+        if (result && result.ok === true && result.text && ResultText.completeResultText(result)) copyText(result.text);
         notify(find(jobId));
         pump();
         save();

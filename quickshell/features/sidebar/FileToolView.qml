@@ -7,6 +7,7 @@ import qs.theme
 import '../../logic/tool-catalog.mjs' as Tools
 import '../../logic/file-tools.mjs' as Files
 import '../../logic/jobs.mjs' as Jobs
+import '../../logic/result-text.mjs' as ResultText
 import '../../logic/i18n.mjs' as I18n
 
 // Shared body of the sidebar file tools: files in, one action with options, results beside the originals.
@@ -57,7 +58,9 @@ Item {
     readonly property var outputs: result && result.outputs ? result.outputs : []
     readonly property var handoffItems: Files.outputItems(result)
     readonly property var handoffTargets: services.toolWorkspace.resultTargets(handoffItems, services.plugins.catalog, context.outputId, toolId)
-    readonly property var textItem: ({ kind: 'text', mimeType: 'text/plain', value: result && result.text || '', compatibleTypes: ['text/plain'] })
+    readonly property bool completeTextResult: ResultText.completeResultText(result)
+    readonly property string displayedTextResult: completeTextResult ? result.text : ResultText.unicodePreview(result?.text, ResultText.TOOL_TEXT_LIMIT)
+    readonly property var textItem: ({ kind: 'text', mimeType: 'text/plain', value: completeTextResult ? result.text : '', compatibleTypes: ['text/plain'] })
     readonly property var textTargets: services.toolWorkspace.resultTargets([textItem], services.plugins.catalog, context.outputId, toolId)
     implicitWidth: 330
     implicitHeight: content.implicitHeight
@@ -569,15 +572,23 @@ Item {
                     id: resultText
                     objectName: root.toolId + '-text'
                     readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
-                    text: root.result && root.result.text || ''
+                    text: root.displayedTextResult
                     color: Theme.tokens.text
                     font.family: Theme.tokens.fontFamily; font.pixelSize: Metrics.textBody
                     background: Rectangle { color: Theme.tokens.surfaceRaised; radius: Metrics.radiusSmall }
                 }
             }
+            PentadText {
+                visible: !root.completeTextResult
+                width: parent.width
+                text: root.tr('Only a text preview is available.')
+                role: 'caption'
+                color: Theme.tokens.textMuted
+                wrapMode: Text.Wrap
+            }
             Row {
                 spacing: Metrics.space2
-                PentadButton { text: root.tr('Copy'); onClicked: { resultText.selectAll(); resultText.copy(); resultText.deselect(); } }
+                PentadButton { text: root.tr(root.completeTextResult ? 'Copy' : 'Copy preview'); onClicked: { resultText.selectAll(); resultText.copy(); resultText.deselect(); } }
                 PentadButton {
                     text: root.tr('Use in another tool')
                     visible: root.textTargets.length > 0

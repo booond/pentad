@@ -2,6 +2,7 @@ import { english } from './i18n.mjs';
 import { geometryProblem, outputSize } from './image-geometry.mjs';
 import { mimeMatches, toolEntries, compatibleTools, parseUriList } from './tool-catalog.mjs';
 import { utf8Length } from './worker-protocol.mjs';
+import { TOOL_TEXT_LIMIT, completeArchivedText, wellFormedText } from './result-text.mjs';
 
 // Declarative actions for the sidebar file tools. Each action names an operation of
 // tools/pentad_file_tool.py, which validates everything again before running a CLI.
@@ -325,7 +326,7 @@ export function prepareResultHandoff(catalog, input) {
         compatibleTypes:[item.mimeType,LOCAL_FILE]});
     } else {
       if (!item || !['text','json','url','color'].includes(item.kind) || item.uri !== undefined
-          || typeof item.value !== 'string' || !item.value.length || item.value.length > 262144
+          || typeof item.value !== 'string' || !item.value.length || item.value.length > TOOL_TEXT_LIMIT || !wellFormedText(item.value)
           || typeof item.mimeType !== 'string' || !/^(?:text\/[a-z0-9.+-]+|application\/(?:json|yaml))$/i.test(item.mimeType)) return empty;
       items.push({kind:item.kind,mimeType:item.mimeType,value:item.value,
         compatibleTypes:item.mimeType === 'text/plain' ? ['text/plain'] : [item.mimeType,'text/plain']});
@@ -351,7 +352,7 @@ export function jobHandoffItems(job) {
   if (job?.state !== 'done') return [];
   const files = outputItems(job);
   if (files.length) return files;
-  return typeof job.text === 'string' && job.text.length
+  return completeArchivedText(job) && job.text.length
     ? [{kind:'text',mimeType:'text/plain',value:job.text,compatibleTypes:['text/plain']}] : [];
 }
 

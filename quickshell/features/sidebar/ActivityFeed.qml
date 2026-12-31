@@ -7,6 +7,7 @@ import '../../logic/activity-feed.mjs' as Feed
 import '../../logic/chat-timeline.mjs' as Timeline
 import '../../logic/file-tools.mjs' as Files
 import '../../logic/jobs.mjs' as Jobs
+import '../../logic/result-text.mjs' as ResultText
 import '../../logic/quick-look.mjs' as Preview
 
 // Overview, not a transcript: current work first, then the latest journal entries. Routine folds
@@ -517,6 +518,8 @@ Item {
                     readonly property var view: Jobs.jobPresentation(job, [], root.now, root.t, root.plural) || ({})
                     readonly property var shown: job.outputs.length ? job.outputs[0] : job.inputs[0] || null
                     readonly property bool hasFiles: job.outputs.length > 0
+                    readonly property bool completeText: ResultText.completeArchivedText(job)
+                    readonly property bool copyTextResult: !!job.text && (completeText || !hasFiles)
                     readonly property var resultTargets: (done.lineHovered || done.focusWithin) && root.services.plugins && root.services.toolWorkspace
                         ? root.services.toolWorkspace.resultTargets(Files.jobHandoffItems(job), root.services.plugins.catalog, root.outputId, '') : []
                     title: job.text ? view.title : root.t(job.label) || view.title || ''
@@ -524,7 +527,7 @@ Item {
                     // saved when the result was text or the helper returned no output.
                     strong: true
                     note: [job.outputs.length === 1 ? job.outputs[0].name : (job.inputs.length === 1 ? job.inputs[0].name : ''),
-                        job.text ? root.t('Copied') : Jobs.jobFacts(job, root.plural)].filter(Boolean).join(' · ')
+                        job.text ? root.t(done.completeText ? 'Copied' : 'Saved text preview only') : Jobs.jobFacts(job, root.plural)].filter(Boolean).join(' · ')
                     at: job.finishedAt
                     pinEdge: stashButton.feedbackActive
                     focusPolicy: Preview.previewUri(done.job.outputs[0]) || !!done.job.text ? Qt.TabFocus : Qt.NoFocus
@@ -572,9 +575,9 @@ Item {
                         EdgeButton {
                             objectName: 'activity-show'
                             visible: done.hasFiles || !!done.job.text
-                            symbol: done.job.text ? 'screenshot/content-copy' : 'tools/folder-open'
-                            accessibleName: done.job.text ? root.t('Copy') : root.t('Show in folder')
-                            onClicked: done.job.text ? root.jobs.copyText(done.job.text) : Qt.openUrlExternally(Files.parentUri(done.job.outputs[0].uri))
+                            symbol: done.copyTextResult ? 'screenshot/content-copy' : 'tools/folder-open'
+                            accessibleName: done.copyTextResult ? root.t(done.completeText ? 'Copy' : 'Copy preview') : root.t('Show in folder')
+                            onClicked: done.copyTextResult ? root.jobs.copyText(done.job.text) : Qt.openUrlExternally(Files.parentUri(done.job.outputs[0].uri))
                         },
                         EdgeButton {
                             objectName: 'activity-use-in-tool'
