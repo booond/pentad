@@ -47,6 +47,16 @@ QtObject {
     readonly property var catalog: Apps.indexApplications(DesktopEntries.applications.values,
         history.pinned.concat(history.recent.map(item => item.id)))
     property var history: Dispatch.emptyHistory()
+    // Only the visible nonempty search owns a derived metadata cache. Replacing
+    // the catalog (even with the same length) or clearing/closing drops it.
+    readonly property bool appSearchCacheWanted: visible && query.trim().length > 0 && catalog.length >= 100
+    readonly property var appSearchCache: appSearchCacheWanted ? Search.createAppSearchCache(catalog) : null
+    property var previousAppSearchCache: null
+    onAppSearchCacheChanged: {
+        if (previousAppSearchCache && previousAppSearchCache !== appSearchCache)
+            previousAppSearchCache.dispose()
+        previousAppSearchCache = appSearchCache
+    }
     // These are derived from immutable config/catalog replacements, not from individual letters.
     // Empty Home and the closed launcher hold neither derived index.
     readonly property var configuredAliasLists: [services.config.documents.spotlight?.appAliases || [],
@@ -708,6 +718,7 @@ QtObject {
             : intent.mode === 'all' && !intent.cleanQuery ? 'home' : intent.mode;
         const providers = Search.createDefaultProviders({
             layoutQueries: layoutQueries,
+            appSearchCache: appSearchCache,
             personalization: { history: rankingHistory, matches: aliasIds },
             // At rest and for one letter game sources do not answer, so keep their desktop apps.
             apps: retainedApps, clipboard: clipboard, emojiRecords: emojiRecords, emoji: emojiOptions, files: files, filesQuery: filesQuery,

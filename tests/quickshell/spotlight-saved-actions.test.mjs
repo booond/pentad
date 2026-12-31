@@ -72,7 +72,7 @@ const extract=(name)=>service.match(new RegExp('^    function '+name+'\\(.*?^   
 async function search(query,desktop=true,extra=[]){
  const catalog=desktop?[app,cs]:[app], steamRoutes=GameIdentity.steamIdentity(catalog,GameIdentity.steamSourceIds(games));
  const history=Dispatch.recordLaunch(Dispatch.emptyHistory(),'app-'+cs.id);
- const ctx=vm.createContext({Search,Sources,Dispatch,Intent,Personalization:Model,GameIdentity,Saved,steamRoutes,rankingHistory:history,
+ const ctx=vm.createContext({Search,Sources,Dispatch,Intent,appSearchCache:null,Personalization:Model,GameIdentity,Saved,steamRoutes,rankingHistory:history,
  aliasIndex:Model.compileAliasIndex([],extra.map(s=>s.keyword),aliases),savedActionIndex:compile(saved,catalog),dedupCatalog:null,console,query,visible:true,
  choosingWindowsFor:null,askDraftAvailable:false,session:new Dispatch.LauncherSession(),dispatcher:Dispatch.createSearchDispatcher([]),
  services:{config:{documents:{spotlight:{savedActions:saved}}},desktop:{}},catalog,windows:[],windowsEnabled:false,commands,

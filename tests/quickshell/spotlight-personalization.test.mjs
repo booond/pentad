@@ -60,7 +60,7 @@ async function serviceRun(query, extraSources=[]){
   const dedupCatalog=query.trim().length>=2
     ? GameIdentity.restoreSteamApps([calendar,cs],Sources.withoutSourceDuplicates([calendar,cs],[items]),steamRoutes) : null;
   const rankingHistory=GameIdentity.projectGameHistory(history,steamRoutes);
-  const ctx=vm.createContext({Search,Sources,Dispatch,Intent,Personalization,GameIdentity,steamRoutes,rankingHistory,aliasIndex,dedupCatalog,console,query,visible:true,choosingWindowsFor:null,askDraftAvailable:false,
+  const ctx=vm.createContext({Search,Sources,Dispatch,Intent,appSearchCache:null,Personalization,GameIdentity,steamRoutes,rankingHistory,aliasIndex,dedupCatalog,console,query,visible:true,choosingWindowsFor:null,askDraftAvailable:false,
     session:new Dispatch.LauncherSession(),dispatcher:Dispatch.createSearchDispatcher([]),
     services:{config:{documents:{spotlight:{appAliases:aliases}}},desktop:{}},windows:[],windowsEnabled:false,
     catalog:[calendar,cs],commands:[],clipboard:[],emojiRecords:{},emojiOptions:{},files:[],filesQuery:'',

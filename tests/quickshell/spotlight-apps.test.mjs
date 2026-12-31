@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appWindow, appWindows, iconCandidates, indexApplications, resolveIcon } from '../../quickshell/logic/spotlight-apps.mjs';
-import { searchIndexedApps } from '../../quickshell/logic/spotlight-providers.mjs';
+import { createAppSearchCache, createAppsProvider, searchIndexedApps } from '../../quickshell/logic/spotlight-providers.mjs';
 import { parseHistory, rankResults } from '../../quickshell/logic/spotlight-dispatch.mjs';
 
 test('native app index supports sequences, filters hidden entries and keeps launch identities', () => {
@@ -133,4 +133,57 @@ test('an app result finds its open window so the launcher switches to it instead
     'every window of the app, most recently focused first');
   assert.deepEqual(appWindows(app('Web app'), windows, apps), []);
   assert.deepEqual(appWindows(null, windows, apps), []);
+});
+
+
+test('owned app search cache preserves exact scores across edits and replacements', async () => {
+  const apps = Array.from({length: 100}, (_, i) => ({ id: 'fixture-' + i + '.desktop', name: 'Fixture ' + i,
+    comment: 'View application', keywords: ['editor', 'tools'], exec: 'fixture' }));
+  const cache = createAppSearchCache(apps);
+  const search = (query, layout = []) => searchIndexedApps(query, apps, layout, {}, cache);
+  const parity = (query, layout = []) => assert.deepEqual(search(query, layout), searchIndexedApps(query, apps, layout));
+  parity('');
+  assert.deepEqual(cache.stats(), { entries: 0, slots: 0, units: 0, waves: 0 });
+  parity('editor');
+  assert.equal(cache.stats().entries, 0, 'first typed query is cold');
+  parity('editor');
+  assert.ok(cache.stats().entries > 0);
+  parity('шду', ['editor', 'fixture']);
+  apps[0].name = 'Café';
+  apps[0].comment = 'new comment';
+  apps[0].keywords[0] = 'unique mutation';
+  parity('unique'); parity('café'); parity('new comment');
+  apps[0].keywords = [null, 42, undefined, {toString: () => 'object word'}, 'x'.repeat(513)];
+  delete apps[0].keywords[1];
+  parity('object'); parity('undefined'); parity('42');
+  apps[0] = { id: apps[0].id, name: 'Replacement', keywords: ['replacement'] };
+  parity('replacement'); parity('unique');
+  apps[1].id = '__proto__';
+  apps[1].keywords = ['__proto__'];
+  parity('__proto__');
+  apps[2].id = apps[1].id;
+  apps[2].keywords = ['duplicate'];
+  parity('duplicate'); parity('__proto__');
+  const provider = createAppsProvider(apps, [], {}, cache);
+  const before = cache.stats();
+  assert.deepEqual(await provider.search('editor', {aborted:true}), []);
+  assert.deepEqual(cache.stats(), before);
+  cache.dispose();
+  assert.deepEqual(cache.stats(), {entries:0, slots:0, units:0, waves:0});
+  parity('replacement');
+  assert.deepEqual(cache.stats(), {entries:0, slots:0, units:0, waves:0});
+});
+
+test('app search cache admission stays bounded under unique and oversized fields', () => {
+  const apps = Array.from({length: 2000}, (_, i) => ({id: 'p-' + i, name: 'Fixture ' + i,
+    keywords: Array.from({length: 24}, (_, j) => 'X'.repeat(490) + i + ' ' + j)}));
+  const cache = createAppSearchCache(apps);
+  const search = query => searchIndexedApps(query, apps, [], {}, cache);
+  assert.deepEqual(search('absent'), searchIndexedApps('absent', apps));
+  assert.deepEqual(search('absent'), searchIndexedApps('absent', apps));
+  assert.deepEqual(search('never'), searchIndexedApps('never', apps));
+  const stats = cache.stats();
+  assert.ok(stats.entries <= 2000 && stats.slots <= 24000 && stats.units <= 524288);
+  apps[1999].keywords[0] = 'budget exhausted';
+  assert.deepEqual(search('budget'), searchIndexedApps('budget', apps));
 });

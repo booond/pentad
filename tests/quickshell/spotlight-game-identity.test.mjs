@@ -84,7 +84,7 @@ async function serviceRun(query,desktop,rawHistory=history,weekly=null){
  const rankingHistory=GameIdentity.projectGameHistory(rawHistory,steamRoutes,weekly);
  const dedupCatalog=query.trim().length>=2 ? GameIdentity.restoreSteamApps(catalog,Sources.withoutSourceDuplicates(catalog,[items]),steamRoutes):null;
  const aliases=[{alias:'кс',id:app},{alias:'cs2',id:app}];
- const ctx=vm.createContext({Search,Sources,Dispatch,Intent,Personalization,GameIdentity,steamRoutes,rankingHistory,aliasIndex:Personalization.compileAliasIndex(aliases),dedupCatalog,console,query,visible:true,choosingWindowsFor:null,askDraftAvailable:false,
+ const ctx=vm.createContext({Search,Sources,Dispatch,Intent,appSearchCache:null,Personalization,GameIdentity,steamRoutes,rankingHistory,aliasIndex:Personalization.compileAliasIndex(aliases),dedupCatalog,console,query,visible:true,choosingWindowsFor:null,askDraftAvailable:false,
    session:new Dispatch.LauncherSession(),dispatcher:Dispatch.createSearchDispatcher([]),services:{config:{documents:{spotlight:{appAliases:aliases}}},desktop:{}},
    catalog,windows:[],windowsEnabled:false,commands:[],clipboard:[],emojiRecords:{},emojiOptions:{},files:[],filesQuery:'',
    sources:[games],sourceItems:{games:items},sourceAnswered:{},snippetItems:[],results:[],history:rawHistory,selectedIndex:0,rankedQuery:'',tr:(source)=>source});

@@ -125,10 +125,54 @@ export function localMatchOrder(a, b) {
   return !!a.layoutQuery === !!b.layoutQuery ? b.score - a.score : a.layoutQuery ? 1 : -1;
 }
 
-export function searchIndexedApps(query, apps, layoutQueries = [], personalization = {}) {
+// Derived desktop metadata only, owned by a visible Spotlight search session.
+// Check the current raw string before reusing its exact normalization.
+// Admission is bounded even when the catalog changes in place.
+export function createAppSearchCache(catalog) {
+  let rows = Object.create(null);
+  let enabled = Array.isArray(catalog) && catalog.length >= 100;
+  let entries = 0, units = 0, slots = 0, waves = 0;
+  return {
+    begin() { return enabled && ++waves > 1; },
+    record(id) {
+      if (!enabled || typeof id !== 'string' || id.length > 512) return null;
+      let row = rows[id];
+      if (row) return row;
+      if (entries >= 2000) return null;
+      entries++;
+      row = { raw: [], normalized: [] };
+      rows[id] = row;
+      return row;
+    },
+    store(row, k, value) {
+      const normalized = normalizedTarget(value);
+      if (enabled && slots < 24000 && units + value.length + normalized.length <= 524288) {
+        slots++;
+        units += value.length + normalized.length;
+        row.raw[k] = value;
+        row.normalized[k] = normalized;
+      } else {
+        row.raw[k] = undefined;
+        row.normalized[k] = undefined;
+      }
+      return normalized;
+    },
+    // The last dispatcher may retain its provider after cancel(). Release the
+    // derived table even if that old provider still holds this object.
+    dispose() {
+      enabled = false;
+      rows = Object.create(null);
+      entries = slots = units = waves = 0;
+    },
+    stats() { return { entries, slots, units, waves }; },
+  };
+}
+
+export function searchIndexedApps(query, apps, layoutQueries = [], personalization = {}, appSearchCache = null) {
   const clean = typeof query === 'string' ? query.trim().slice(0, MAX_QUERY) : '';
   if (!Array.isArray(apps)) return [];
   const normalized = normalizedQuery(clean);
+  const useCache = clean && appSearchCache && appSearchCache.begin();
   let matchLayout;
   const prepareTitle = clean && Array.isArray(layoutQueries) && layoutQueries.length > 0 && layoutQueries.length <= 3;
   const scored = [], preferred = [];
@@ -150,18 +194,31 @@ export function searchIndexedApps(query, apps, layoutQueries = [], personalizati
     }
     const alias = haveAliases ? aliases.get('app-' + app.id) : null;
     const name = app.name;
-    const title = prepareTitle ? normalizedTarget(name) : undefined;
-    let best = Math.max(fuzzyScoreNormalized(normalized, prepareTitle ? title : name, !!prepareTitle) * 1.5, alias?.score || 0);
+    const cached = useCache ? appSearchCache.record(app.id) : null;
+    const cacheName = cached && typeof name === 'string' && name.length <= 512;
+    const title = cacheName ? (cached.raw[16] === name ? cached.normalized[16] : appSearchCache.store(cached, 16, name))
+      : prepareTitle ? normalizedTarget(name) : undefined;
+    let best = Math.max(fuzzyScoreNormalized(normalized, title === undefined ? name : title, title !== undefined) * 1.5, alias?.score || 0);
     // Word-start scoring is capped at 100. Stop once the maximum cannot increase.
     if (best < 100 && Array.isArray(app.keywords)) {
       const keywords = app.keywords, length = keywords.length;
       // Like reduce, skip missing entries in sparse keyword arrays.
       for (let k = 0; k < length && best < 100; k++) {
-        if (k in keywords) best = Math.max(best, wordStartScoreNormalized(normalized, keywords[k]));
+        if (!(k in keywords)) continue;
+        const word = keywords[k];
+        if (cached && k < 16 && typeof word === 'string' && word.length <= 512) {
+          const value = cached.raw[k] === word ? cached.normalized[k] : appSearchCache.store(cached, k, word);
+          best = Math.max(best, wordStartScoreNormalized(normalized, value, true));
+        } else best = Math.max(best, wordStartScoreNormalized(normalized, word));
       }
     }
     // A weighted comment contributes at most 80.
-    if (best < 80 && app.comment) best = Math.max(best, wordStartScoreNormalized(normalized, app.comment) * 0.8);
+    if (best < 80 && app.comment) {
+      const comment = app.comment;
+      const cacheComment = cached && typeof comment === 'string' && comment.length <= 512;
+      const value = cacheComment ? (cached.raw[17] === comment ? cached.normalized[17] : appSearchCache.store(cached, 17, comment)) : comment;
+      best = Math.max(best, wordStartScoreNormalized(normalized, value, !!cacheComment) * 0.8);
+    }
     const score = Math.round(best);
     if (score > 15) scored.push({ app, score, weighted: score + ranking.bonus('app-' + app.id), matchedAlias: alias?.alias });
     else if (layoutQueries.length) {
@@ -186,13 +243,13 @@ export function searchIndexedApps(query, apps, layoutQueries = [], personalizati
   });
 }
 
-export function createAppsProvider(initialApps = [], layoutQueries = [], personalization = {}) {
+export function createAppsProvider(initialApps = [], layoutQueries = [], personalization = {}, appSearchCache = null) {
   let apps = Array.isArray(initialApps) ? initialApps.slice(0, MAX_APPS) : [];
   return {
     id: 'apps', category: 'app', matches: query => typeof query === 'string' && query.trim().length > 0,
     setApps(value) { apps = Array.isArray(value) ? value.slice(0, MAX_APPS) : []; },
     browse(signal) { return this.search('', signal); },
-    search(query, signal) { return Promise.resolve(signal?.aborted ? [] : searchIndexedApps(query, apps, layoutQueries, personalization)); },
+    search(query, signal) { return Promise.resolve(signal?.aborted ? [] : searchIndexedApps(query, apps, layoutQueries, personalization, appSearchCache)); },
   };
 }
 
@@ -833,7 +890,7 @@ export function createEmojiProvider(recordsByLocale, options = {}) {
     search(query, signal) { return Promise.resolve(searchEmojiRecords(query, recordsByLocale, options, signal)); } };
 }
 
-export function createDefaultProviders({ apps = [], layoutQueries = [], personalization = {}, clipboard = [], emojiRecords = {}, emoji = {}, files = [], filesQuery = '', webTemplate, webTitle, options = {} } = {}, scope = undefined) {
+export function createDefaultProviders({ apps = [], layoutQueries = [], appSearchCache = null, personalization = {}, clipboard = [], emojiRecords = {}, emoji = {}, files = [], filesQuery = '', webTemplate, webTitle, options = {} } = {}, scope = undefined) {
   const settings = Object.assign({}, spotlightOptionDefaults, options);
   // The host creates a new dispatcher for every wave. A scoped factory need not
   // snapshot data for categories the dispatcher cannot ask. Calls without a
@@ -842,7 +899,7 @@ export function createDefaultProviders({ apps = [], layoutQueries = [], personal
     : scope === 'all' ? category !== 'clipboard' && category !== 'emoji' : category === scope);
   const providers = [];
   if (allows('calc') && settings.calculator !== false) providers.push(createMathProvider());
-  if (allows('app')) providers.push(createAppsProvider(apps, layoutQueries, personalization));
+  if (allows('app')) providers.push(createAppsProvider(apps, layoutQueries, personalization, appSearchCache));
   if (allows('clipboard')) providers.push(createClipboardProvider(clipboard));
   if (allows('emoji')) providers.push(createEmojiProvider(emojiRecords, emoji));
   if (allows('file')) providers.push(createFilesProvider(files, filesQuery));

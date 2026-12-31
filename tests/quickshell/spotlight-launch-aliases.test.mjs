@@ -65,7 +65,7 @@ async function run(query,desktop,otherSources=[]){
  const catalog=desktop?[calendar,cs]:[calendar], steamRoutes=routes(desktop), history=Dispatch.emptyHistory(),rankingHistory=history;
  const index=Model.compileAliasIndex(legacy,otherSources.map(s=>s.keyword),typed);
  const dedupCatalog=query.trim().length>=2?GameIdentity.restoreSteamApps(catalog,Sources.withoutSourceDuplicates(catalog,[items]),steamRoutes):null;
- const ctx=vm.createContext({Search,Sources,Dispatch,Intent,Personalization:Model,GameIdentity,steamRoutes,rankingHistory,aliasIndex:index,dedupCatalog,console,query,visible:true,choosingWindowsFor:null,askDraftAvailable:false,
+ const ctx=vm.createContext({Search,Sources,Dispatch,Intent,appSearchCache:null,Personalization:Model,GameIdentity,steamRoutes,rankingHistory,aliasIndex:index,dedupCatalog,console,query,visible:true,choosingWindowsFor:null,askDraftAvailable:false,
    session:new Dispatch.LauncherSession(),dispatcher:Dispatch.createSearchDispatcher([]),services:{config:{documents:{spotlight:{launchAliases:typed}}},desktop:{}},
    catalog,windows:[],windowsEnabled:false,commands,clipboard:[],emojiRecords:{},emojiOptions:{},files:[],filesQuery:'',
    sources:[src,...otherSources],sourceItems:{games:items},sourceAnswered:{},snippetItems:[],results:[],history,selectedIndex:0,rankedQuery:'',tr:(source)=>source});
