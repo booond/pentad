@@ -3,10 +3,11 @@ import QtQuick
 import qs.components
 import qs.theme
 import "../../logic/ring.mjs" as Ring
+import "../../logic/vendor/ring-interaction-v1.mjs" as Geometry
 
 // The Ring, drawn around `centre`: up to eight pieces set apart, the open group's second ring
 // outside its piece, and the name of the choice beside it. It only draws; the window that holds
-// it turns the pointer into `choice` (Ring.pick) and runs it. Settings shows the same view as the
+// it turns the pointer into `choice` (Geometry.pick) and runs it. Settings shows the same view as the
 // editor's preview.
 Item {
     id: root
@@ -15,7 +16,7 @@ Item {
     property var slots: []
     // The hotkey registry's actions, for the names and icons of action pieces.
     property var actions: []
-    // { slot, sub, group } as Ring.pick returns it.
+    // { slot, sub, group } as Geometry.pick returns it.
     property var choice: ({ slot: -1, sub: -1, group: -1 })
     property point centre: Qt.point(width / 2, height / 2)
     // False while the ring is closed: pieces shrink towards the centre and fade.
@@ -27,20 +28,25 @@ Item {
     property var fired: null
     property bool showLabel: true
     // Icon and name of an app piece, from its desktop entry: function(id) -> { name, icon }.
+    // The configuration preview defaults to capability-neutral; the runtime
+    // passes the active compositor's shortcut capability.
+    property bool sendsKeys: true
     property var appInfo: null
-    readonly property var geometry: Ring.GEOMETRY
+    readonly property var geometry: Geometry.GEOMETRY
     readonly property int openGroup: root.choice.group >= 0 && root.slots[root.choice.group] && root.slots[root.choice.group].kind === 'group'
         ? root.choice.group : -1
     readonly property var groupItems: openGroup >= 0 ? root.slots[openGroup].items : []
     // The piece whose name shows: the group's piece under the pointer, else the place.
     readonly property var named: root.choice.slot < 0 ? null
         : root.choice.sub >= 0 && root.choice.sub < groupItems.length ? groupItems[root.choice.sub] : root.slots[root.choice.slot] || null
-    readonly property real namedAngle: root.choice.sub >= 0 ? Ring.subAngle(root.choice.slot, root.choice.sub, groupItems.length)
-        : Ring.slotAngle(Math.max(0, root.choice.slot))
-    readonly property var labelPlace: Ring.labelPlace(namedAngle, openGroup >= 0 ? geometry.subOuter : geometry.outer)
+    readonly property real namedAngle: root.choice.sub >= 0 ? Geometry.subAngle(root.choice.slot, root.choice.sub, groupItems.length)
+        : Geometry.slotAngle(Math.max(0, root.choice.slot))
+    readonly property var labelPlace: Geometry.labelPlace(namedAngle, openGroup >= 0 ? geometry.subOuter : geometry.outer)
 
     function look(item) {
         const info = Ring.describe(item, root.actions);
+        if (item && item.kind === 'keys')
+            return Object.assign({}, info, { ready: Ring.keyboardReady(item, root.actions, root.sendsKeys) });
         if (item && item.kind === 'app' && root.appInfo) {
             const app = root.appInfo(item.id);
             if (app)
@@ -100,13 +106,13 @@ Item {
 
     // The first ring.
     Repeater {
-        model: Ring.SLOTS
+        model: Geometry.SLOTS
         delegate: Item {
             id: place
             required property int index
             readonly property var item: root.slots[index] || null
             readonly property bool chosen: root.choice.slot === index || (root.editing && root.selected === index)
-            readonly property real angle: Ring.slotAngle(index)
+            readonly property real angle: Geometry.slotAngle(index)
             readonly property real lift: chosen && item ? root.geometry.lift : 0
             readonly property bool fired: !!root.fired && root.fired.slot === index && root.fired.sub < 0
             visible: !!item || root.editing
@@ -155,10 +161,10 @@ Item {
                         easing.type: Motion.easeStandard
                     }
                 }
-                outline: Ring.slotPath(place.index)
+                outline: Geometry.slotPath(place.index)
                 round: root.geometry.round
                 // A group whose second ring is open already says it is chosen; its rim stays dark.
-                rim: Ring.rimPath(place.angle, Math.PI / Ring.SLOTS - 0.16, root.geometry.outer - 7)
+                rim: Geometry.rimPath(place.angle, Math.PI / Geometry.SLOTS - 0.16, root.geometry.outer - 7)
                 lit: place.chosen && !!place.item && !(place.item.kind === 'group' && root.openGroup === place.index)
                 fill: place.chosen && place.item ? Theme.tokens.surfaceOverlay : Theme.tokens.surface
                 fired: place.fired
@@ -176,7 +182,7 @@ Item {
         }
     }
     Repeater {
-        model: Ring.SLOTS
+        model: Geometry.SLOTS
         delegate: Glyph {
             required property int index
             readonly property bool chosen: root.choice.slot === index || (root.editing && root.selected === index)
@@ -189,7 +195,7 @@ Item {
                 }
             }
             item: root.slots[index] || null
-            angle: Ring.slotAngle(index)
+            angle: Geometry.slotAngle(index)
             radius: root.geometry.iconRadius
             lift: chosen ? root.geometry.lift : 0
             strong: chosen
@@ -202,7 +208,7 @@ Item {
         delegate: Item {
             id: part
             required property int index
-            readonly property real angle: Ring.subAngle(root.openGroup, index, root.groupItems.length)
+            readonly property real angle: Geometry.subAngle(root.openGroup, index, root.groupItems.length)
             readonly property bool chosen: root.choice.sub === index
             readonly property bool fired: !!root.fired && root.fired.slot === root.openGroup && root.fired.sub === index
             property real come: 0
@@ -225,9 +231,9 @@ Item {
             RingPiece {
                 x: (part.chosen ? root.geometry.lift : 0) * Math.cos(part.angle)
                 y: (part.chosen ? root.geometry.lift : 0) * Math.sin(part.angle)
-                outline: Ring.subPath(root.openGroup, part.index, root.groupItems.length)
+                outline: Geometry.subPath(root.openGroup, part.index, root.groupItems.length)
                 round: root.geometry.round
-                rim: Ring.rimPath(part.angle, root.geometry.subStep / 2 - 0.1, root.geometry.subOuter - 7)
+                rim: Geometry.rimPath(part.angle, root.geometry.subStep / 2 - 0.1, root.geometry.subOuter - 7)
                 lit: part.chosen
                 fill: part.chosen ? Theme.tokens.surfaceOverlay : Theme.tokens.surface
                 fired: part.fired

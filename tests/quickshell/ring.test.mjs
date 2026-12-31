@@ -43,7 +43,7 @@ test('RingWindow handles delayed width and height changes and freezes after poin
   const source = readFileSync(new URL('../../quickshell/shell/RingWindow.qml', import.meta.url), 'utf8');
   function fixture() {
     const window = { width: 500, height: 500, placed: false, interacted: false, fired: null,
-      slots: DEFAULT_SLOTS, choice: { slot: -1, sub: -1, group: -1 }, ring: { held: true } };
+      slots: DEFAULT_SLOTS, choice: { slot: -1, sub: -1, group: -1 }, ring: { held: true, actions: ACTIONS, sendsKeys: true } };
     const context = vm.createContext({ window, Ring, Qt: { point: (x, y) => ({ x, y }) }, placeFallback: { stop() {} } });
     for (const match of source.matchAll(/^    function (\w+)\(([^\n]*)\) \{(.*?)^    \}/gms)) {
       window[match[1]] = vm.runInContext(`(function(${match[2]}) {${match[3]}})`, context);
@@ -211,4 +211,41 @@ test('keys to press become modifiers and a key code', () => {
   assert.equal(sendKeys(''), null);
   assert.equal(sendKeys('Mouse4'), null);
   assert.equal(sendKeys('Super+NoSuchKey'), null);
+});
+
+test('Ring interaction snapshot is pinned and the Shell uses the owner exports', async () => {
+    const { createHash } = await import('node:crypto');
+    const owner = await import('../../quickshell/logic/vendor/ring-interaction-v1.mjs');
+    const host = await import('../../quickshell/logic/ring.mjs');
+    const pin = JSON.parse(readFileSync(new URL('../../quickshell/logic/vendor/ring-interaction-v1.json', import.meta.url), 'utf8'));
+    const bytes = readFileSync(new URL('../../quickshell/logic/vendor/ring-interaction-v1.mjs', import.meta.url));
+    assert.equal(pin.owner, 'maxxxbond/pentad-ring');
+    assert.equal(pin.sourcePath, 'shell/logic/interaction-v1.mjs');
+    assert.match(pin.sourceCommit, /^[0-9a-f]{40}$/);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), pin.sha256);
+    for (const name of ['SLOTS','MAX_GROUP','GEOMETRY','slotAngle','subAngle','piecePath','slotPath','subPath','rimPath','pick','placeAt','chosen','centreFor','labelPlace','keyboardBack'])
+        assert.equal(host[name], owner[name], name);
+});
+
+test('shared Ring keyboard traversal respects Shell action and compositor readiness', async () => {
+    const host = await import('../../quickshell/logic/ring.mjs');
+    const actions = [{id:'search', label:'Search', group:'desktop'}, {id:'tools',label:'Tools',group:'tools'}];
+    const slots = host.parseRing({slots:[
+        {kind:'action',id:'missing'},
+        {kind:'keys',combo:'Ctrl+C'},
+        {kind:'command',command:''},
+        {kind:'group',items:[{kind:'action',id:'missing'},{kind:'action',id:'tools'}]},
+        {kind:'action',id:'search'}
+    ]}).slots;
+    const none={slot:-1,sub:-1,group:-1};
+    const group={slot:3,sub:-1,group:3};
+    assert.deepEqual(host.keyboardStep(none,slots,1,actions,false),group);
+    assert.deepEqual(host.keyboardStep(none,slots,1,actions,true),{slot:1,sub:-1,group:-1});
+    const child=host.keyboardEnterGroup(group,slots,actions,false);
+    assert.deepEqual(child,{slot:3,sub:1,group:3});
+    assert.deepEqual(host.keyboardBack(child,slots),group);
+    assert.deepEqual(host.keyboardStep(group,slots,1,actions,false),{slot:4,sub:-1,group:-1});
+    assert.equal(host.keyboardReady(slots[0],actions,false),false);
+    assert.equal(host.keyboardReady(slots[1],actions,false),false);
+    assert.equal(host.keyboardReady(slots[4],actions,false),true);
 });
