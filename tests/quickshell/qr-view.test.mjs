@@ -5,13 +5,15 @@ import vm from 'node:vm';
 import * as Tools from '../../quickshell/logic/tool-catalog.mjs';
 
 const qml = await readFile(new URL('../../quickshell/widgets/qr/View.qml', import.meta.url), 'utf8');
+const matrix = Array.from({length: 21}, () => '0'.repeat(21));
+const fixtureSvg = tag => `<svg viewBox="0 0 29 29"><g transform="translate(4,4)">${tag}</g></svg>`;
 const maxInput = '\u{1f642}'.repeat(1024);
 
 // Run the actual view's JavaScript with fake processes, not the live clipboard or file dialog.
 function view() {
   const methods = qml.match(/^    function \w+\([^\n]*\) \{.*?^    \}/gms);
-  const initialState = Object.fromEntries([...qml.matchAll(/^    (?:readonly )?property (?:bool|int|string) (\w+): (true|false|-?\d+|'')$/gm)]
-    .map(([, key, value]) => [key, value === "''" ? '' : JSON.parse(value)]));
+  const initialState = Object.fromEntries([...qml.matchAll(/^    (?:readonly )?property (?:bool|int|string) (\w+): (true|false|-?\d+|'[^']*')$/gm)]
+    .map(([, key, value]) => [key, value.startsWith("'") ? value.slice(1,-1) : JSON.parse(value)]));
   const bindings = [...qml.matchAll(/^    readonly property string (svg): (.+)$/gm)];
   const starting = [...qml.matchAll(/^        onStarted: \{(.*?)^        \}/gms)].map(match => match[1]);
   const activation = qml.match(/^            onActivated: function \(id\) \{(.*?)^            \}/ms)[1];
@@ -19,7 +21,7 @@ function view() {
   const worker = name => ({ running: false, stdout: { text: '' }, signal: value => events.signals.push([name, value]) });
   const clipboard = { selectAll() {}, copy() { events.copies.push(this.text); }, deselect() {} };
   const root = vm.createContext({
-    ...initialState, Tools, clipboard, resultTargets: ['test'],
+    ...initialState, cachedMatrix:null, customForeground: Tools.qrStyles[1].foreground, customBackground: Tools.qrStyles[0].background, Tools, clipboard, resultTargets: ['test'],
     source: { text: '' }, settle: { restart() {} },
     process: worker('generation'), exportProcess: worker('export'),
     saveDialog: { open: () => events.opens++ },
@@ -46,8 +48,8 @@ function view() {
     },
     start: () => started('generation', 0),
     startExport: () => started('export', 1),
-    exit(svg = '<svg>A</svg>', code = 0, status = 0) {
-      root.process.stdout.text = svg;
+    exit(svg = fixtureSvg('A'), code = 0, status = 0, frame='none', eye='square', gradient=false, gradientEnd='', eyeOuter='', eyeCenter='') {
+      root.process.stdout.text = JSON.stringify({ok:true,matrix,svg,frame,eye,gradient,gradientEnd,eyeOuter,eyeCenter});
       root.process.running = false;
       root.finishGeneration(code, status);
     }
@@ -60,15 +62,15 @@ test('a late generation only receives its captured input and cannot publish an o
   qr.root.generate();
   qr.edit('B');
   qr.start();
-  assert.deepEqual(qr.events.writes, [['generation', 'A']]);
+  assert.equal(JSON.parse(qr.events.writes[0][1]).text, 'A');
   qr.root.generate();
   assert.deepEqual(qr.events.signals, [['generation', 15]]);
   qr.exit();
   assert.equal(qr.root.svg, '');
   qr.start();
-  assert.deepEqual(qr.events.writes.at(-1), ['generation', 'B']);
-  qr.exit('<svg>B</svg>');
-  assert.equal(qr.root.svg, '<svg>B</svg>');
+  assert.equal(JSON.parse(qr.events.writes.at(-1)[1]).text, 'B');
+  qr.exit(fixtureSvg('B'));
+  assert.equal(qr.root.svg, fixtureSvg('B'));
 });
 
 test('copy, handoff and a pending Save dialog reject a result as soon as the source changes', () => {
@@ -90,8 +92,8 @@ test('copy, handoff and a pending Save dialog reject a result as soon as the sou
   root.saveOrCancel();
   root.beginExport('file:///tmp/blocked.svg');
   assert.equal(root.exporting, false);
-  assert.deepEqual(events.copies, ['<svg>A</svg>']);
-  assert.deepEqual(events.passes, ['<svg>A</svg>']);
+  assert.deepEqual(events.copies, [fixtureSvg('A')]);
+  assert.deepEqual(events.passes, [fixtureSvg('A')]);
   assert.equal(events.opens, 1);
   edit('');
   assert.equal(root.shownSvg, '');
@@ -104,12 +106,15 @@ test('an accepted save exports the selected result even if the source changes be
   root.generate();
   start();
   exit();
+  root.saveFormat = 'SVG';
   root.saveOrCancel();
   root.beginExport('file:///tmp/approved.svg');
   assert.equal(root.exporting, true);
   edit('new text');
   startExport();
-  assert.deepEqual(events.writes.at(-1), ['export', maxInput]);
+  assert.deepEqual(JSON.parse(events.writes.at(-1)[1]).matrix, matrix);
+  assert.equal(JSON.parse(events.writes.at(-1)[1]).operation, 'save');
+  assert.equal(JSON.parse(events.writes.at(-1)[1]).text, undefined);
   assert.equal(root.svg, '');
   root.saveOrCancel();
   assert.deepEqual(events.signals.at(-1), ['export', 15]);
@@ -138,4 +143,81 @@ test('QR uses the shared text ingress check without replacing the draft on inval
   }
   assert.equal(root.acceptInput([{ value: maxInput }], 'replace'), true);
   assert.equal(root.source.text, maxInput);
+});
+
+test('styling invalidates old results and PNG save captures exact accepted palette and input', () => {
+  const {root, events, edit, start, exit, startExport} = view();
+  edit('fixture'); root.generate(); start(); exit();
+  root.saveOrCancel(); root.pickStyle('ocean');
+  assert.equal(root.svg, '');
+  root.beginExport('file:///tmp/old.png'); assert.equal(root.exporting, false);
+  root.generate(); start(); exit(fixtureSvg('ocean'));
+  assert.equal(root.madeForeground, '123A59'); assert.equal(root.madeBackground, 'E8F7FF');
+  root.saveOrCancel(); root.beginExport('file:///tmp/styled%20code.png');
+  assert.equal(root.exporting, true); assert.equal(JSON.parse(root.exportInput).format, 'PNG');
+  assert.equal(root.exportPath, '/tmp/styled code.png');
+  root.pickStyle('plum'); edit('new text'); startExport();
+  const accepted=JSON.parse(events.writes.at(-1)[1]);
+  assert.equal(accepted.foreground,'123A59'); assert.equal(accepted.background,'E8F7FF');
+  assert.deepEqual(accepted.matrix,matrix); assert.equal(accepted.text,undefined);
+});
+
+test('invalid custom colours do not show or save a stale QR code', () => {
+  const {root, edit, start, exit} = view();
+  edit('fixture'); root.generate(); start(); exit();
+  root.pickStyle('custom'); root.setCustomColors('#EEEEEE','#FFFFFF');
+  root.generate(); assert.equal(root.running, false); assert.equal(root.svg,''); assert.match(root.message,/contrast/);
+  root.setCustomColors('#0F172A','#FFF8E7'); root.generate(); start(); exit();
+  assert.equal(root.madeForeground,'0F172A'); root.saveOrCancel();
+  root.beginExport('file:///tmp/wrong.svg'); assert.equal(root.exporting,false);
+});
+
+
+test('shape and palette changes reuse the owned matrix, source edits encode again', () => {
+  const {root, events, edit, start, exit, startExport}=view();
+  edit('fixture'); root.generate(); start(); exit();
+  const first=JSON.parse(events.writes.at(-1)[1]); assert.equal(first.text,'fixture'); assert.equal(first.matrix,null);
+  root.pickShape('dots'); root.generate(); start();
+  const styled=JSON.parse(events.writes.at(-1)[1]); assert.deepEqual(styled.matrix,matrix); assert.equal(styled.text,undefined); assert.equal(styled.shape,'dots');
+  exit(); root.saveOrCancel(); root.beginExport('file:///tmp/shape.png');
+  root.pickShape('rounded'); edit('different'); startExport();
+  const accepted=JSON.parse(events.writes.at(-1)[1]); assert.equal(accepted.shape,'dots'); assert.deepEqual(accepted.matrix,matrix);
+  root.generate(); start(); const newInput=JSON.parse(events.writes.at(-1)[1]); assert.equal(newInput.text,'different'); assert.equal(newInput.matrix,null);
+});
+
+test('frame is part of the preview revision, export uses captured matrix/frame/size', () => {
+  const {root, events, edit, start, exit, startExport}=view();
+  edit('fixture'); root.generate(); start(); exit();
+  root.pickFrame('outline'); assert.equal(root.svg,''); root.generate(); start();
+  const pending=JSON.parse(events.writes.at(-1)[1]); assert.equal(pending.frame,'outline'); assert.deepEqual(pending.matrix,matrix);
+  // Old helper responses must not be accepted as a differently framed preview.
+  exit(); assert.equal(root.svg,''); root.generate(); start();
+  const framed='<svg viewBox="0 0 35 35"><g transform="translate(7,7)" /></svg>';
+  exit(framed,0,0,'outline'); assert.equal(root.svg,framed);
+  root.pngScale=16; root.saveOrCancel(); root.pngScale=8;
+  root.beginExport('file:///tmp/frame.png'); assert.equal(root.exporting,true);
+  root.pickFrame('corners'); edit('different'); startExport();
+  const accepted=JSON.parse(events.writes.at(-1)[1]); assert.equal(accepted.frame,'outline'); assert.equal(accepted.scale,16); assert.deepEqual(accepted.matrix,matrix);
+});
+
+test('curated theme applies together, manual keeps it editable, and save captures exact theme', () => {
+  const {root, events, edit, start, exit, startExport}=view();
+  edit('fixture'); root.generate(); start(); exit();
+  root.pickTheme('glacier'); assert.equal(root.svg,''); root.generate(); start();
+  const pending=JSON.parse(events.writes.at(-1)[1]); assert.equal(pending.frame,'outline'); assert.equal(pending.shape,'rounded'); assert.equal(pending.eye,'rounded'); assert.equal(pending.gradient,'0B4B50'); assert.equal(pending.eyeOuter,'0B2B4D'); assert.equal(pending.eyeCenter,'26538A'); assert.deepEqual(pending.matrix,matrix);
+  const framed='<svg viewBox="0 0 35 35"><g transform="translate(7,7)" /></svg>';
+  exit(framed,0,0,'outline','square',false); assert.equal(root.svg,''); // Reject incompatible old helper result.
+  root.generate(); start(); exit(framed,0,0,'outline','rounded',true,'0B4B50','0B2B4D','26538A'); assert.equal(root.svg,framed);
+  const revision=root.sourceRevision; root.pickTheme('manual'); assert.equal(root.sourceRevision,revision); assert.equal(root.svg,framed); assert.equal(root.gradientColor,'#0B4B50');
+  root.pngScale=16; root.saveOrCancel(); root.beginExport('file:///tmp/glacier.png'); assert.equal(root.exporting,true);
+  root.pickTheme('berry'); edit('different'); startExport();
+  const accepted=JSON.parse(events.writes.at(-1)[1]); assert.equal(accepted.frame,'outline'); assert.equal(accepted.eye,'rounded'); assert.equal(accepted.gradient,'0B4B50'); assert.equal(accepted.eyeCenter,'26538A'); assert.equal(accepted.scale,16); assert.deepEqual(accepted.matrix,matrix);
+});
+
+test('invalid optional gradient and finder colors invalidate the old preview', () => {
+  const {root,edit,start,exit}=view();
+  edit('fixture');root.generate();start();exit();
+  root.setAccentColors('#EEEEEE','',''); root.generate(); assert.equal(root.svg,''); assert.equal(root.running,false); assert.match(root.message,/contrast/);
+  root.setAccentColors('','#FFFFFF','');root.generate();assert.equal(root.running,false);
+  root.setAccentColors('','','');root.generate();start();exit();assert.ok(root.svg);
 });

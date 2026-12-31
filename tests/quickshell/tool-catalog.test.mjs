@@ -189,3 +189,46 @@ test('qrModules reads the code size from qrencode SVG without the quiet zone', (
   assert.equal(qrModules(''), 0);
   assert.equal(qrModules(null), 0);
 });
+
+test('QR palettes preserve opaque dark-on-light colors and valid shape choices', async () => {
+  const {qrStyles,qrPalette,qrShapes,qrPreviewResult}=await import('../../quickshell/logic/tool-catalog.mjs');
+  for(const style of qrStyles.filter(x=>x.id!=='custom')) assert.ok(qrPalette(style.id));
+  assert.deepEqual(qrShapes.map(x=>x.id), ['square','rounded','dots']);
+  assert.equal(qrPalette('custom','#FFFFFF','#000000'),null);
+  assert.equal(qrPalette('custom','#222222','#333333'),null);
+  assert.equal(qrPalette('custom','#00000000','#FFFFFF'),null);
+  assert.equal(qrPalette('custom','--help','#FFFFFF'),null);
+  const matrix=Array.from({length:21},()=> '1'.repeat(21));
+  const svg='<svg viewBox="0 0 29 29"><g transform="translate(4,4)" /></svg>';
+  assert.deepEqual(qrPreviewResult(JSON.stringify({ok:true,matrix,svg})),{ok:true,matrix,svg,frame:'none',eye:'square',gradient:false,gradientEnd:'',eyeOuter:'',eyeCenter:''});
+  for(const bad of [{ok:true,matrix:[],svg},{ok:true,matrix,svg:'<svg />'},{ok:true,matrix:[...matrix.slice(1),'x'.repeat(21)],svg}]) assert.equal(qrPreviewResult(JSON.stringify(bad)),null);
+  assert.equal(qrPreviewResult('x'.repeat(1500001)),null);
+});
+
+test('QR frames retain the module count and bound standard and high resolution PNG sizes', async () => {
+  const {qrFrames,qrModules,qrPngPixels,qrPreviewResult}=await import('../../quickshell/logic/tool-catalog.mjs');
+  assert.deepEqual(qrFrames.map(x=>x.id),['none','outline','corners']);
+  const matrix=Array.from({length:21},()=> '1'.repeat(21));
+  const framed='<svg viewBox="0 0 35 35"><g transform="translate(7,7)" /></svg>';
+  assert.equal(qrModules(framed),21); assert.equal(qrPngPixels(framed,8),280); assert.equal(qrPngPixels(framed,16),560);
+  assert.equal(qrPngPixels(framed,10000),0);
+  assert.deepEqual(qrPreviewResult(JSON.stringify({ok:true,matrix,svg:framed,frame:'corners',eye:'square',gradient:false,gradientEnd:'',eyeOuter:'',eyeCenter:''})), {ok:true,matrix,svg:framed,frame:'corners',eye:'square',gradient:false,gradientEnd:'',eyeOuter:'',eyeCenter:''});
+  assert.equal(qrPreviewResult(JSON.stringify({ok:true,matrix,svg:framed,frame:'none'})),null);
+  assert.equal(qrPngPixels('<svg viewBox="0 0 999 999"><g transform="translate(489,489)" /></svg>',16),0);
+});
+
+test('original theme presets have independently valid accent inks and bounded design choices', async () => {
+  const {qrAppearance, qrThemes, qrEyes, qrFrames, qrShapes, qrPreviewResult}=await import('../../quickshell/logic/tool-catalog.mjs');
+  assert.deepEqual(qrThemes.map(x=>x.id), ['manual','glacier','berry','amber']);
+  for(const t of qrThemes.slice(1)) {
+    assert.ok(qrAppearance('custom',t.foreground,t.background,t.gradient,t.eyeOuter,t.eyeCenter));
+    assert.ok(qrEyes.some(x=>x.id===t.eye)); assert.ok(qrFrames.some(x=>x.id===t.frame)); assert.ok(qrShapes.some(x=>x.id===t.shape));
+  }
+  for(const bad of ['#FFFFFF','#123','#00000000']) assert.equal(qrAppearance('classic','','',bad),null);
+  assert.equal(qrAppearance('classic','','','','#EEEEEE'),null);
+  assert.equal(qrAppearance('classic','','','','','#EEEEEE'),null);
+  assert.deepEqual(qrAppearance('classic','',''),{foreground:'000000',background:'FFFFFF',gradient:'',eyeOuter:'',eyeCenter:''});
+  const matrix=Array.from({length:21},()=> '1'.repeat(21));const svg='<svg viewBox="0 0 29 29"><g transform="translate(4,4)" /></svg>';
+  assert.deepEqual(qrPreviewResult(JSON.stringify({ok:true,matrix,svg,frame:'none',eye:'ring',gradient:true,gradientEnd:'0B4B50',eyeOuter:'',eyeCenter:''})),{ok:true,matrix,svg,frame:'none',eye:'ring',gradient:true,gradientEnd:'0B4B50',eyeOuter:'',eyeCenter:''});
+  for(const [eye,gradient] of [['bogus',true],['ring','yes']])assert.equal(qrPreviewResult(JSON.stringify({ok:true,matrix,svg,eye,gradient})),null);
+});

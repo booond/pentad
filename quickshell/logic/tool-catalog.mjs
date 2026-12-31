@@ -173,15 +173,112 @@ export function cleanText(input) {
     .map(line => line.replace(/[\t ]+$/g, '')).join('\n').replace(/^\n+|\n+$/g, '');
 }
 
-// The side of a QR code in modules, read from qrencode's SVG (the viewBox less the quiet zone
-// on both sides); 0 when the SVG is not one qrencode wrote.
+// The rendered viewBox includes the quiet zone and any decorative outer margin.
+function qrSvgSide(svg) {
+  const box = /viewBox="0 0 (\d+) \1"/.exec(String(svg ?? ''));
+  return box ? Number(box[1]) : 0;
+}
+
 export function qrModules(svg) {
   const text = String(svg ?? '');
-  const box = /viewBox="0 0 (\d+) \1"/.exec(text);
-  if (!box) return 0;
+  const box = qrSvgSide(text);
   const margin = /translate\((\d+),\1\)/.exec(text);
-  const side = Number(box[1]) - 2 * (margin ? Number(margin[1]) : 0);
+  const side = box - 2 * (margin ? Number(margin[1]) : 0);
   return side > 0 ? side : 0;
+}
+
+export function qrPngPixels(svg, scale) {
+  const side = qrSvgSide(svg), modules = qrModules(svg);
+  return (scale === 8 || scale === 16) && modules >= 21 && modules <= 177 && (modules - 21) % 4 === 0
+    && (side === modules + 8 || side === modules + 14) ? side * scale : 0;
+}
+
+// Opaque, dark-on-light QR palettes keep the quiet zone and finder geometry intact.
+export const qrStyles = Object.freeze([
+  Object.freeze({ id: 'classic', label: 'Classic', foreground: '#000000', background: '#FFFFFF' }),
+  Object.freeze({ id: 'ocean', label: 'Ocean', foreground: '#123A59', background: '#E8F7FF' }),
+  Object.freeze({ id: 'plum', label: 'Plum', foreground: '#4D184E', background: '#FFF1FB' }),
+  Object.freeze({ id: 'custom', label: 'Custom' }),
+]);
+
+const qrHex = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.slice(1).toUpperCase() : '';
+function qrLuminance(hex) {
+  const channels = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+}
+
+export function qrPalette(id, foreground, background) {
+  const preset = qrStyles.find(style => style.id === id);
+  if (!preset) return null;
+  const fg = qrHex(id === 'custom' ? foreground : preset.foreground);
+  const bg = qrHex(id === 'custom' ? background : preset.background);
+  if (!fg || !bg) return null;
+  const dark = qrLuminance(fg), light = qrLuminance(bg);
+  if (light < 0.65 || (light + 0.05) / (dark + 0.05) < 7) return null;
+  return { foreground: fg, background: bg };
+}
+
+export const qrShapes = Object.freeze([
+  Object.freeze({ id: 'square', label: 'Square' }),
+  Object.freeze({ id: 'rounded', label: 'Rounded' }),
+  Object.freeze({ id: 'dots', label: 'Dots' }),
+]);
+
+export const qrFrames = Object.freeze([
+  Object.freeze({ id: 'none', label: 'No frame' }),
+  Object.freeze({ id: 'outline', label: 'Outline' }),
+  Object.freeze({ id: 'corners', label: 'Corners' }),
+]);
+
+// Original local themes, not external image assets. A theme only sets editable options.
+export const qrThemes = Object.freeze([
+  Object.freeze({ id: 'manual', label: 'Manual' }),
+  Object.freeze({ id: 'glacier', label: 'Glacier', foreground: '#123A59', background: '#E8F7FF', gradient: '#0B4B50',
+    eyeOuter: '#0B2B4D', eyeCenter: '#26538A', shape: 'rounded', frame: 'outline', eye: 'rounded' }),
+  Object.freeze({ id: 'berry', label: 'Berry', foreground: '#4D184E', background: '#FFF1FB', gradient: '#751B49',
+    eyeOuter: '#4D184E', eyeCenter: '#6B1F46', shape: 'dots', frame: 'none', eye: 'ring' }),
+  Object.freeze({ id: 'amber', label: 'Amber', foreground: '#0F172A', background: '#FFF8E7', gradient: '#6B3B16',
+    eyeOuter: '#0F172A', eyeCenter: '#5D3212', shape: 'rounded', frame: 'corners', eye: 'duotone' }),
+]);
+
+export const qrEyes = Object.freeze([
+  Object.freeze({ id: 'square', label: 'Square' }),
+  Object.freeze({ id: 'rounded', label: 'Rounded' }),
+  Object.freeze({ id: 'ring', label: 'Ring' }),
+  Object.freeze({ id: 'duotone', label: 'Two-tone' }),
+]);
+
+// Blank optional inks mean no gradient or a finder matching the body. The helper
+// independently validates every interpolated band before drawing either format.
+export function qrAppearance(style, foreground, background, gradient = '', eyeOuter = '', eyeCenter = '') {
+  const base = qrPalette(style, foreground, background);
+  if (!base) return null;
+  const colors = [gradient, eyeOuter, eyeCenter].map(value => value === '' ? '' : qrPalette('custom', value, '#' + base.background)?.foreground ?? null);
+  if (colors.includes(null)) return null;
+  return { foreground: base.foreground, background: base.background, gradient: colors[0], eyeOuter: colors[1], eyeCenter: colors[2] };
+}
+
+// A helper result is bounded before parsing. The owned matrix has no paths or native objects.
+export function qrPreviewResult(output) {
+  if (typeof output !== 'string' || output.length > 1500000) return null;
+  try {
+    const result = JSON.parse(output);
+    if (!result || typeof result !== 'object') return null;
+    if (result.ok !== true) return { ok: false, reason: result.reason };
+    const matrix = result.matrix, n = Array.isArray(matrix) ? matrix.length : 0;
+    if (n < 21 || n > 177 || (n - 21) % 4 !== 0 || matrix.some(row => typeof row !== 'string' || row.length !== n || /[^01]/.test(row))) return null;
+    if (typeof result.svg !== 'string' || !result.svg.startsWith('<svg ') || qrModules(result.svg) !== n || !qrPngPixels(result.svg, 8)) return null;
+    const frame = result.frame === undefined ? 'none' : result.frame;
+    if (!qrFrames.some(item => item.id === frame) || qrSvgSide(result.svg) !== n + (frame === 'none' ? 8 : 14)) return null;
+    const eye = result.eye === undefined ? 'square' : result.eye;
+    const gradient = result.gradient === undefined ? false : result.gradient;
+    const accents = [result.gradientEnd, result.eyeOuter, result.eyeCenter].map(value => value === undefined ? '' : value);
+    if (!qrEyes.some(item => item.id === eye) || typeof gradient !== 'boolean'
+        || accents.some(value => typeof value !== 'string' || (value !== '' && !/^[0-9A-F]{6}$/.test(value)))
+        || gradient !== !!accents[0]) return null;
+    return { ok: true, matrix, svg: result.svg, frame, eye, gradient, gradientEnd: accents[0], eyeOuter: accents[1], eyeCenter: accents[2] };
+  } catch (error) { return null; }
 }
 
 export function formatJson(input) {

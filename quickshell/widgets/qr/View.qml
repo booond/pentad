@@ -17,6 +17,31 @@ Item {
     // A code is shown only while it matches the current input revision.
     property string shownSvg: ''
     property string madeFrom: ''
+    property string themeId: 'manual'
+    property string styleId: 'classic'
+    property string customForeground: Tools.qrStyles[1].foreground
+    property string customBackground: Tools.qrStyles[0].background
+    property string madeForeground: ''
+    property string madeBackground: ''
+    property string shapeId: 'square'
+    property string madeShape: 'square'
+    property string frameId: 'none'
+    property string madeFrame: 'none'
+    property string eyeId: 'square'
+    property string gradientColor: ''
+    property string eyeOuterColor: ''
+    property string eyeCenterColor: ''
+    property string madeEye: 'square'
+    property string madeGradient: ''
+    property string madeEyeOuter: ''
+    property string madeEyeCenter: ''
+    property int pngScale: 8
+    property int saveScaleChoice: 8
+    property var cachedMatrix: null
+    property string generationInput: ''
+    readonly property string qrHelper: decodeURIComponent(Qt.resolvedUrl('../../helpers/pentad_qr.py').toString().replace(/^file:\/\//, ''))
+    property string saveFormat: 'PNG'
+    property string saveChoice: 'PNG'
     property int sourceRevision: 0
     property int madeRevision: -1
     property int shownRevision: -1
@@ -46,13 +71,77 @@ Item {
         message = '';
         return true;
     }
-    function sourceChanged() {
+    function invalidateCode() {
         sourceRevision++;
         again = false;
         message = '';
         shownSvg = '';
-        services.toolWorkspace.setDraft('pentad.qr', source.text);
         settle.restart();
+    }
+    function sourceChanged() {
+        cachedMatrix = null;
+        services.toolWorkspace.setDraft('pentad.qr', source.text);
+        invalidateCode();
+    }
+    function pickTheme(value) {
+        if (themeId === value)
+            return;
+        const theme = Tools.qrThemes.find(item => item.id === value);
+        if (!theme)
+            return;
+        themeId = value;
+        if (value === 'manual')
+            return; // Keep the current design available for editing.
+        styleId = 'custom';
+        customForeground = theme.foreground;
+        customBackground = theme.background;
+        gradientColor = theme.gradient;
+        eyeOuterColor = theme.eyeOuter;
+        eyeCenterColor = theme.eyeCenter;
+        shapeId = theme.shape;
+        frameId = theme.frame;
+        eyeId = theme.eye;
+        invalidateCode();
+    }
+    function pickEye(value) {
+        if (eyeId === value || !Tools.qrEyes.some(eye => eye.id === value))
+            return;
+        eyeId = value;
+        invalidateCode();
+    }
+    function setAccentColors(gradient, outer, center) {
+        if (gradientColor === gradient && eyeOuterColor === outer && eyeCenterColor === center)
+            return;
+        gradientColor = gradient;
+        eyeOuterColor = outer;
+        eyeCenterColor = center;
+        invalidateCode();
+    }
+    function pickStyle(value) {
+        if (styleId === value || !Tools.qrStyles.some(style => style.id === value))
+            return;
+        styleId = value;
+        invalidateCode();
+    }
+    function pickShape(value) {
+        if (shapeId === value || !Tools.qrShapes.some(shape => shape.id === value))
+            return;
+        shapeId = value;
+        invalidateCode();
+    }
+    function pickFrame(value) {
+        if (frameId === value || !Tools.qrFrames.some(frame => frame.id === value))
+            return;
+        frameId = value;
+        invalidateCode();
+    }
+    function setCustomColors(foreground, background) {
+        if (customForeground === foreground && customBackground === background)
+            return;
+        customForeground = foreground;
+        customBackground = background;
+        if (styleId === 'custom')
+            invalidateCode();
     }
     function generate() {
         if (!source.text.trim())
@@ -69,7 +158,23 @@ Item {
             }
             return;
         }
+        const palette = Tools.qrAppearance(styleId, customForeground, customBackground, gradientColor, eyeOuterColor, eyeCenterColor);
+        if (!palette) {
+            message = services.text('Choose dark QR colours and a light background with strong contrast (hex RGB).');
+            return;
+        }
+        madeForeground = palette.foreground;
+        madeBackground = palette.background;
         madeFrom = source.text;
+        madeShape = shapeId;
+        madeFrame = frameId;
+        madeEye = eyeId;
+        madeGradient = palette.gradient;
+        madeEyeOuter = palette.eyeOuter;
+        madeEyeCenter = palette.eyeCenter;
+        generationInput = JSON.stringify({ operation: 'preview', matrix: cachedMatrix, text: cachedMatrix ? undefined : madeFrom,
+                foreground: madeForeground, background: madeBackground, shape: madeShape, frame: madeFrame, eye: madeEye,
+                gradient: madeGradient, eyeOuter: madeEyeOuter, eyeCenter: madeEyeCenter });
         madeRevision = sourceRevision;
         message = '';
         shownRevision = -1;
@@ -90,6 +195,7 @@ Item {
         if (!running)
             return;
         running = false;
+        generationInput = '';
         if (again) {
             again = false;
             generate();
@@ -99,28 +205,32 @@ Item {
             return;
         if (cancelRequested) {
             message = services.text('Generation cancelled.');
-        } else if (code !== 0 || status !== 0) {
-            message = startedOnce ? services.text('QR generation failed.') : services.text('QR generation is unavailable: qrencode could not start.');
-        } else if (startedOnce) {
-            const output = process.stdout.text || '';
-            if (output.length > 262144 || !/<svg\b/.test(output)) {
+        } else {
+            const result = Tools.qrPreviewResult(process.stdout.text || '');
+            if (!startedOnce || result && result.reason === 'unavailable') {
+                message = services.text('QR generation is unavailable: qrencode or the local helper could not start.');
+            } else if (code !== 0 || status !== 0) {
+                message = services.text('QR generation failed.');
+            } else if (result && result.ok && result.frame === madeFrame && result.eye === madeEye && result.gradient === !!madeGradient
+                    && result.gradientEnd === madeGradient && result.eyeOuter === madeEyeOuter && result.eyeCenter === madeEyeCenter) {
+                cachedMatrix = result.matrix;
+                shownSvg = result.svg;
+                shownRevision = madeRevision;
+                message = '';
+            } else {
                 message = services.text('QR generator returned invalid or oversized SVG.');
-                return;
             }
-            shownSvg = output;
-            shownRevision = madeRevision;
-            message = '';
         }
     }
     Process {
         id: process
-        command: ['qrencode', '-t', 'SVG', '-o', '-']
+        command: ['python3', '-I', root.qrHelper]
         stdinEnabled: true
         stdout: StdioCollector {}
         stderr: StdioCollector {}
         onStarted: {
             root.startedOnce = true;
-            write(root.madeFrom);
+            write(root.generationInput);
             stdinEnabled = false;
         }
         onRunningChanged: if (!running && !root.startedOnce)
@@ -135,6 +245,8 @@ Item {
             exportProcess.signal(15);
         } else if (svg) {
             saveRevision = sourceRevision;
+            saveChoice = saveFormat;
+            saveScaleChoice = pngScale;
             saveDialog.open();
         }
     }
@@ -143,7 +255,7 @@ Item {
         saveRevision = -1;
         if (exporting)
             return;
-        if (revision !== sourceRevision || !svg) {
+        if (revision !== sourceRevision || !svg || !cachedMatrix) {
             message = services.text('The text changed. Try saving again.');
             return;
         }
@@ -157,7 +269,15 @@ Item {
             message = services.text('Choose a local file path.');
             return;
         }
-        exportInput = madeFrom;
+        const extension = /\.(png|svg)$/i.exec(exportPath);
+        if (!extension || extension[1].toUpperCase() !== saveChoice || !exportPath.startsWith('/') || exportPath.includes('\0')) {
+            message = services.text('Choose a PNG or SVG file.');
+            return;
+        }
+        exportInput = JSON.stringify({ operation: 'save', format: extension[1].toUpperCase(), output: exportPath,
+                matrix: cachedMatrix, foreground: madeForeground, background: madeBackground, shape: madeShape,
+                frame: madeFrame, scale: saveScaleChoice, eye: madeEye, gradient: madeGradient,
+                eyeOuter: madeEyeOuter, eyeCenter: madeEyeCenter });
         exportCancelled = false;
         exportStartedOnce = false;
         exporting = true;
@@ -169,11 +289,11 @@ Item {
             return;
         exporting = false;
         exportInput = '';
-        message = exportCancelled ? services.text('QR export cancelled.') : code === 0 && status === 0 ? services.text('QR SVG saved.') : services.text('Could not save the QR SVG.');
+        message = exportCancelled ? services.text('QR export cancelled.') : code === 0 && status === 0 ? services.text('QR image saved.') : services.text('Could not save the QR image.');
     }
     Process {
         id: exportProcess
-        command: ['qrencode', '-t', 'SVG', '-o', root.exportPath]
+        command: ['python3', '-I', root.qrHelper]
         stdinEnabled: true
         stdout: StdioCollector {}
         stderr: StdioCollector {}
@@ -190,9 +310,10 @@ Item {
     }
     FileDialog {
         id: saveDialog
-        title: 'Save QR code as SVG'
+        title: root.services.text('Save QR code')
         fileMode: FileDialog.SaveFile
-        nameFilters: ['SVG image (*.svg)']
+        nameFilters: root.saveChoice === 'PNG' ? ['PNG image (*.png)'] : ['SVG image (*.svg)']
+        defaultSuffix: root.saveChoice.toLowerCase()
         onAccepted: root.beginExport(String(selectedFile))
         onRejected: root.saveRevision = -1
     }
@@ -222,7 +343,130 @@ Item {
             Component.onCompleted: text = root.services.toolWorkspace.draftFor('pentad.qr')
             onTextChanged: root.sourceChanged()
         }
-        // The stage: the code itself, on its own white quiet zone so any camera reads it.
+        Column {
+            width: parent.width
+            spacing: Metrics.space1
+            PentadText { text: root.services.text('QR design preset'); role: 'caption'; color: Theme.tokens.textMuted }
+            PentadSegmented {
+                objectName: 'qr-theme'
+                width: parent.width
+                accessibleName: root.services.text('QR design preset')
+                segmentMinimumWidth: 56
+                options: Tools.qrThemes.map(theme => ({ value: theme.id, label: root.services.text(theme.label) }))
+                value: root.themeId
+                onActivated: function(value) { root.pickTheme(value); }
+            }
+        }
+        Column {
+            visible: root.themeId === 'manual'
+            width: parent.width
+            spacing: Metrics.space1
+            PentadText { text: root.services.text('QR style'); role: 'caption'; color: Theme.tokens.textMuted }
+            PentadSegmented {
+                objectName: 'qr-style'
+                width: parent.width
+                accessibleName: root.services.text('QR style')
+                segmentMinimumWidth: 56
+                options: Tools.qrStyles.map(style => ({ value: style.id, label: root.services.text(style.label) }))
+                value: root.styleId
+                onActivated: function(value) { root.pickStyle(value); }
+            }
+            Row {
+                visible: root.styleId === 'custom'
+                width: parent.width
+                spacing: Metrics.space2
+                PentadTextField {
+                    id: foreground
+                    objectName: 'qr-foreground'
+                    width: (parent.width - parent.spacing) / 2
+                    placeholderText: root.services.text('Code colour')
+                    accessibleName: root.services.text('Code colour (hex RGB)')
+                    text: root.customForeground
+                    maximumLength: 7
+                    onTextEdited: root.setCustomColors(text, root.customBackground)
+                }
+                PentadTextField {
+                    id: background
+                    objectName: 'qr-background'
+                    width: (parent.width - parent.spacing) / 2
+                    placeholderText: root.services.text('Background colour')
+                    accessibleName: root.services.text('Background colour (hex RGB)')
+                    text: root.customBackground
+                    maximumLength: 7
+                    onTextEdited: root.setCustomColors(root.customForeground, text)
+                }
+            }
+        }
+        PentadSegmented {
+            objectName: 'qr-module-shape'
+            visible: root.themeId === 'manual'
+            width: parent.width
+            accessibleName: root.services.text('QR module shape')
+            options: Tools.qrShapes.map(shape => ({ value: shape.id, label: root.services.text(shape.label) }))
+            value: root.shapeId
+            onActivated: function(value) { root.pickShape(value); }
+        }
+        Column {
+            visible: root.themeId === 'manual'
+            width: parent.width
+            spacing: Metrics.space1
+            PentadText { text: root.services.text('QR frame'); role: 'caption'; color: Theme.tokens.textMuted }
+            PentadSegmented {
+                objectName: 'qr-frame'
+                width: parent.width
+                accessibleName: root.services.text('QR frame')
+                options: Tools.qrFrames.map(frame => ({ value: frame.id, label: root.services.text(frame.label) }))
+                value: root.frameId
+                onActivated: function(value) { root.pickFrame(value); }
+            }
+        }
+        Column {
+            visible: root.themeId === 'manual'
+            width: parent.width
+            spacing: Metrics.space1
+            PentadText { text: root.services.text('QR finder eyes'); role: 'caption'; color: Theme.tokens.textMuted }
+            PentadSegmented {
+                objectName: 'qr-eye-shape'
+                width: parent.width
+                accessibleName: root.services.text('QR finder eyes')
+                segmentMinimumWidth: 56
+                options: Tools.qrEyes.map(eye => ({ value: eye.id, label: root.services.text(eye.label) }))
+                value: root.eyeId
+                onActivated: function(value) { root.pickEye(value); }
+            }
+            PentadTextField {
+                width: parent.width
+                objectName: 'qr-gradient-end'
+                placeholderText: root.services.text('Gradient end (optional hex RGB)')
+                accessibleName: root.services.text('Gradient end (optional hex RGB)')
+                text: root.gradientColor
+                maximumLength: 7
+                onTextEdited: root.setAccentColors(text, root.eyeOuterColor, root.eyeCenterColor)
+            }
+            Row {
+                width: parent.width
+                spacing: Metrics.space2
+                PentadTextField {
+                    objectName: 'qr-eye-outer'
+                    width: (parent.width - parent.spacing) / 2
+                    placeholderText: root.services.text('Eye ring colour')
+                    accessibleName: root.services.text('Eye ring colour (optional hex RGB)')
+                    text: root.eyeOuterColor
+                    maximumLength: 7
+                    onTextEdited: root.setAccentColors(root.gradientColor, text, root.eyeCenterColor)
+                }
+                PentadTextField {
+                    objectName: 'qr-eye-center'
+                    width: (parent.width - parent.spacing) / 2
+                    placeholderText: root.services.text('Eye centre colour')
+                    accessibleName: root.services.text('Eye centre colour (optional hex RGB)')
+                    text: root.eyeCenterColor
+                    maximumLength: 7
+                    onTextEdited: root.setAccentColors(root.gradientColor, root.eyeOuterColor, text)
+                }
+            }
+        }
+        // The stage retains a full, opaque four-module quiet zone.
         PentadStage {
             id: stage
             objectName: 'qr-stage'
@@ -277,10 +521,36 @@ Item {
             wrapMode: Text.Wrap
             color: root.message.indexOf('unavailable') >= 0 || root.message.indexOf('failed') >= 0 || root.message.indexOf('invalid') >= 0 || root.message.indexOf('limited') >= 0 ? Theme.tokens.error : Theme.tokens.textMuted
         }
+        PentadSegmented {
+            objectName: 'qr-export-format'
+            width: parent.width
+            accessibleName: root.services.text('Image format')
+            options: [{ value: 'PNG', label: 'PNG' }, { value: 'SVG', label: 'SVG' }]
+            value: root.saveFormat
+            onActivated: function(value) { root.saveFormat = value; }
+        }
+        Column {
+            width: parent.width
+            visible: root.saveFormat === 'PNG'
+            spacing: Metrics.space1
+            PentadText {
+                text: root.pngPixels ? root.services.text('PNG size: {size} × {size}', { size: root.pngPixels }) : root.services.text('PNG size')
+                role: 'caption'
+                color: Theme.tokens.textMuted
+            }
+            PentadSegmented {
+                objectName: 'qr-png-scale'
+                width: parent.width
+                accessibleName: root.services.text('PNG size')
+                options: [{ value: 8, label: root.services.text('Standard') }, { value: 16, label: root.services.text('High resolution') }]
+                value: root.pngScale
+                onActivated: function(value) { root.pngScale = value; }
+            }
+        }
         PentadActionBar {
             objectName: 'qr-actions'
             width: parent.width
-            primaryText: root.exporting ? root.services.text('Cancel save') : root.services.text('Save SVG')
+            primaryText: root.exporting ? root.services.text('Cancel save') : root.saveFormat === 'PNG' ? root.services.text('Save PNG') : root.services.text('Save SVG')
             primaryEnabled: root.exporting || !!root.svg
             actions: [
                 {
@@ -312,6 +582,7 @@ Item {
         }
     }
     readonly property int modules: Tools.qrModules(root.shownSvg)
+    readonly property int pngPixels: Tools.qrPngPixels(root.svg, root.pngScale)
     readonly property var resultItem: ({
             kind: 'image',
             mimeType: 'image/svg+xml',
