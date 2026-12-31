@@ -17,7 +17,7 @@ The QML engine is single-threaded: a model call, an OCR run or a large file read
 | `tools/pentad_secrets.py` | `secret.*` ops and key resolution through `secret-tool`. |
 | `tools/pentad_worker_system.py` | `system.vram`: the graphics memory from the amdgpu sysfs files or `nvidia-smi`, read-only and best effort. |
 | `tools/pentad_worker_cache.py` | The result cache. |
-| `quickshell/logic/worker-protocol.mjs` | The client side: ids, queueing before hello, callbacks and the restart decision. Pure, tested with `node:test`. |
+| `quickshell/logic/worker-protocol.mjs` | Compatibility entry point for the pinned Pentad Core worker client in `logic/core/worker-v1.mjs`: ids, queueing before hello, callbacks and restart decisions. Pure, tested with `node:test`. |
 | `quickshell/services/Worker.qml` | Owns the `Process`, the hello timer, the restart timer and the idle timer. `services.worker` on the shared container, for built-in services only: widget views and controllers are not given it. |
 | `quickshell/services/Capabilities.qml` | The capability service: binds widgets to manifests (`attach`/`detach`, host only) and sends capability calls. Policy lives in `quickshell/logic/capabilities.mjs`. |
 | `quickshell/plugins/WidgetServices.qml`, `CapabilityFacade.qml` | What a widget receives as `services` and `services.capabilities`: for a built-in widget the container without the worker, for an external one only the documented services (`quickshell/logic/widget-services.mjs`), and the capability service fixed to that widget's instance (`quickshell/logic/capability-port.mjs`). |
@@ -122,13 +122,17 @@ The client marks a locally rejected, unsent `unavailable` or `unsupported` resul
 - **Size:** capped by `worker.cacheMiB` (default 64) and 1000 entries; the entries with the oldest modification time go first, and a hit refreshes the entry's time. Any cache failure degrades to a miss and never fails the request.
 - A result served from the cache has `cached: true`.
 
+## Shared client ownership
+
+[Pentad Core](https://github.com/maxxxbond/pentad-core) owns `src/worker-v1.mjs` (GPL-3.0-only, originally extracted from Pentad). Shell retains its original module entry point as a pure re-export so all existing callers use one implementation. The offline source snapshot and its exact Core revision/SHA-256 are in `quickshell/logic/core/`; `tests/quickshell/core-worker-owner.test.mjs` verifies the digest and identity of every existing export. Changes go to Core first; then refresh the pin in a reviewed Shell PR. The current review pair is [Core #2](https://github.com/maxxxbond/pentad-core/pull/2) and [Shell #190](https://github.com/maxxxbond/pentad/pull/190). No runtime download or unpublished package dependency; Shell keeps process supervision, actual input grants and UI consent.
+
 ## Adding an op
 
 1. Write `handler(payload, ctx)` in a module the worker can import, returning `{"ok": True, "value": {...}}` or `{"ok": False, "reason": ..., "message": ...}`. Raising `OpError(reason, message)` or `ToolError` works too; any other exception becomes `io`.
 2. Honour cancellation: call `ctx.check()` between steps, use `ctx.on_cancel(fn)` to close a socket, and use `pentad_tool_core.run()` for child processes so they are tracked and killed. Report progress with `ctx.progress(dict)` and streamed output with `ctx.partial(dict)`.
 3. Expose `register_ops(ops)` that adds your handlers to the table. The worker imports the modules named in `EXTENSIONS` in `pentad_worker.py` (`pentad_secrets`, `pentad_worker_llm`, `pentad_worker_system`) and calls it; a module that fails to import is skipped with a stderr note. Op names are dotted lowercase (`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`); an invalid name is dropped.
 4. Use `ctx.cache` only for results that depend on nothing but the input, the options and the engine version.
-5. Add the op name to `WORKER_OPS` in `worker-protocol.mjs` (the client accepts only listed ops before the worker has said hello), and, if a capability should reach it, to `knownCapabilities` and `routeCall` in `capabilities.mjs`. A new Python module also goes into the helper lists in `scripts/test-quickshell.mjs`, as for any helper.
+5. Add the op name to `WORKER_OPS` in Pentad Core `src/worker-v1.mjs`, then refresh the exact offline snapshot (the client accepts only listed ops before the worker has said hello), and, if a capability should reach it, to `knownCapabilities` and `routeCall` in `capabilities.mjs`. A new Python module also goes into the helper lists in `scripts/test-quickshell.mjs`, as for any helper.
 6. Never log payloads: they may carry secrets.
 
 ## Testing
