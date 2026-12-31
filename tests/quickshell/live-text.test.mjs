@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { placeWords, indexLines, lineBoxes, wordAt, selectRange, allRange, selectionText, selectionBoxes, redactionBoxes, statusCardPosition, MAX_WORDS }
+import { placeWords, indexLines, lineBoxes, wordAt, selectRange, sameRange, allRange, selectionText, selectionBoxes, redactionBoxes, statusCardPosition, MAX_WORDS }
   from '../../quickshell/logic/live-text.mjs';
 
 const raw = [
@@ -102,4 +102,13 @@ test('prepared line geometry preserves reading-order ties, reversed drags and re
   assert.equal(wordAt(replacement, { x: 25, y: 18 }, indexLines(replacement)), 2);
   assert.deepEqual(indexLines([]), []);
   assert.equal(selectRange([], { x: 10, y: 10 }, { x: 20, y: 20 }, []), null);
+});
+
+test('equivalent drag ranges keep the same selection, changed endpoints and clearing do not', () => {
+  assert.equal(sameRange(null, null), true);
+  assert.equal(sameRange({ start: 2, end: 5 }, { start: 2, end: 5 }), true);
+  assert.equal(sameRange({ start: 2, end: 5 }, { start: 2, end: 6 }), false);
+  assert.equal(sameRange({ start: 2, end: 5 }, { start: 1, end: 5 }), false);
+  assert.equal(sameRange({ start: 0, end: 0 }, null), false);
+  assert.equal(sameRange(null, { start: 0, end: 0 }), false);
 });

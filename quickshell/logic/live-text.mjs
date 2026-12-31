@@ -143,6 +143,11 @@ export function selectRange(words, from, to, lines = indexLines(words)) {
   return { start: Math.min(a, b), end: Math.max(a, b) };
 }
 
+// A pointer can move without changing the selected word endpoints.
+export function sameRange(a, b) {
+  return (!a && !b) || (!!a && !!b && a.start === b.start && a.end === b.end);
+}
+
 export function allRange(words) {
   return Array.isArray(words) && words.length ? { start: 0, end: words.length - 1 } : null;
 }
