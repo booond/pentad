@@ -8,7 +8,7 @@ import { usageRanking } from './spotlight-dispatch.mjs';
 import { safeAliasCommand } from './spotlight-personalization.mjs';
 import { sourceSteamKey, pairedDesktop } from './spotlight-game-identity.mjs';
 import { isGameTool } from './game-identification.mjs';
-import { fuzzyScore, searchIndexedApps, layoutMatch, localMatchOrder } from './spotlight-providers.mjs';
+import { fuzzyScore, compileFuzzyScorer, searchIndexedApps, layoutMatch, localMatchOrder } from './spotlight-providers.mjs';
 
 const MAX_QUERY = 256;
 const MAX_SOURCE_ITEMS = 500;
@@ -129,11 +129,22 @@ export function layoutSearchQueries(query, keyboard, sources = []) {
   return otherLayoutQueries(query, keyboard);
 }
 
-function itemScore(query, item) {
-  const title = fuzzyScore(query, item.title);
-  const subtitle = item.subtitle ? fuzzyScore(query, item.subtitle) * 0.6 : 0;
-  const keywords = item.keywords.reduce((best, word) => Math.max(best, fuzzyScore(query, word) * 0.9), 0);
-  return Math.max(title, subtitle, keywords);
+function itemScore(scorer, item) {
+  const { score, upperBound } = scorer;
+  let best = score(item.title);
+  const keywords = item.keywords;
+  // Validated sources have arrays. Keep the previous failure/score path for
+  // malformed direct callers rather than hiding a missing reduce method.
+  if (!Array.isArray(keywords)) {
+    const subtitle = item.subtitle ? score(item.subtitle) * 0.6 : 0;
+    return Math.max(best, subtitle, keywords.reduce((max, word) => Math.max(max, score(word) * 0.9), 0));
+  }
+  if (best < upperBound * 0.6 && item.subtitle) best = Math.max(best, score(item.subtitle) * 0.6);
+  const keywordBound = upperBound * 0.9;
+  // As with Array.reduce, skip holes; stop once no later keyword can improve best.
+  for (let i = 0, length = keywords.length; i < length && best < keywordBound; i++)
+    if (i in keywords) best = Math.max(best, score(keywords[i]) * 0.9);
+  return best;
 }
 
 export function sourceResult(source, item, score) {
@@ -183,9 +194,10 @@ export function searchSource(query, source, items, answered = '') {
     }
     return results;
   }
+  const scorer = compileFuzzyScorer(text);
   const results = [];
   for (const item of items) {
-    const score = itemScore(text, item);
+    const score = itemScore(scorer, item);
     // Sources rank below applications (which score up to 150) unless asked for by keyword.
     if (score > 15) results.push({ item, score: own ? score + 50 : score * 0.7 });
   }

@@ -26,6 +26,14 @@ export function fuzzyScore(query, target) {
   return fuzzyScoreNormalized(normalizedQuery(query), target);
 }
 
+// Reuse the normalized query across many fields. Subsequence scoring can exceed
+// 100: each matched UTF-16 code unit contributes at most 15 points.
+export function compileFuzzyScorer(query) {
+  const normalized = normalizedQuery(query);
+  return { score: target => fuzzyScoreNormalized(normalized, target),
+    upperBound: Math.max(100, normalized.length * 15) };
+}
+
 function fuzzyScoreNormalized(q, target) {
   const t = String(target).toLowerCase().trim().slice(0, 512);
   if (!q || !t) return 0;

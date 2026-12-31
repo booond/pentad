@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { detectIntent } from '../../quickshell/logic/spotlight-intent.mjs';
-import { fuzzyScore } from '../../quickshell/logic/spotlight-providers.mjs';
+import { fuzzyScore, compileFuzzyScorer } from '../../quickshell/logic/spotlight-providers.mjs';
 import { createSearchDispatcher, frecency, parseHistory, rankResults, recordLaunch, remembered } from '../../quickshell/logic/spotlight-dispatch.mjs';
 import {
   barAction, commandQuery, createCommandsProvider, createSourceProvider, createWindowsProvider, parseSourceAction,
@@ -340,4 +340,48 @@ test('many game links use exact suffixes without changing the original first-occ
   });
   assert.deepEqual(withoutSourceDuplicates(apps, [items]), expected);
   assert.ok(expected.some(app => app.exec === 'steam '+link+'1 '+link), 'preserves existing first-occurrence behavior');
+});
+
+test('compiled fuzzy scorer retains exact scoring and bounds long subsequences', () => {
+  const long = 'abcdefghijk';
+  const interleaved = long.split('').join(' x ');
+  assert.equal(fuzzyScore(long, interleaved), 165);
+  assert.ok(fuzzyScore(long, interleaved) * 0.9 > 100, 'long fuzzy scores can exceed an exact match');
+  const inputs = ['', 'photo', ' PHOTO ', 'Café', 'İ', '😀', 'a_b-c', 'фото', long, interleaved, 'x'.repeat(300)];
+  for (const query of inputs) {
+    const scorer = compileFuzzyScorer(query);
+    for (const target of inputs.concat([undefined, null, 42])) {
+      const score = scorer.score(target);
+      assert.equal(score, fuzzyScore(query, target));
+      assert.ok(score <= scorer.upperBound);
+    }
+  }
+});
+
+test('source score prunes only fields that cannot improve the maximum', () => {
+  const source = parseSourceDeclaration({id: 'bounded', title: 'Bounded source', keyword: 'fx', list: ['fixture']});
+  const parse = row => parseSourceItems([{id: 'row', actions: [{label: 'Copy', copy: 'fixture'}], ...row}], source.id)[0];
+  const long = 'abcdefghijk', interleaved = long.split('').join(' x ');
+  const row = parse({title: long, subtitle: 'fixture', keywords: [interleaved, 'other']});
+  assert.equal(searchSource('fx ' + long, source, [row])[0].score, 198.5, 'weighted keyword can beat exact title');
+  const longSubtitle = parse({title: 'other', subtitle: interleaved, keywords: []});
+  assert.equal(searchSource('fx ' + long, source, [longSubtitle])[0].score, 149, 'weighted long subtitle may exceed 60');
+  const keyword = parse({title: 'Other', subtitle: 'fixture', keywords: ['photo', 'irrelevant', 'irrelevant']});
+  let reads = 0;
+  for (let i = 0; i < keyword.keywords.length; i++) {
+    const word = keyword.keywords[i];
+    Object.defineProperty(keyword.keywords, i, {get() {reads++; return word;}});
+  }
+  assert.equal(searchSource('fx photo', source, [keyword])[0].score, 140);
+  assert.equal(reads, 1, 'a maximum-weight keyword makes remaining terms unnecessary');
+  const exact = parse({title: 'Photo', subtitle: 'photo', keywords: ['one', 'two']});
+  for (let i = 0; i < exact.keywords.length; i++) Object.defineProperty(exact.keywords, i, {get() {reads++; return 'photo';}});
+  reads = 0;
+  assert.equal(searchSource('fx photo', source, [exact])[0].score, 150);
+  assert.equal(reads, 0, 'exact short title cannot be improved by weighted fields');
+  const sparse = parse({title: 'Other', keywords: ['one', 'photo']});
+  delete sparse.keywords[0];
+  assert.equal(searchSource('fx photo', source, [sparse])[0].score, 140, 'sparse keyword arrays keep reduce semantics');
+  assert.throws(() => searchSource('fx photo', source, [{...exact, keywords: null}]));
+  assert.equal(searchSource('fx', source, [exact])[0].score, 60, 'browse does not depend on score');
 });
