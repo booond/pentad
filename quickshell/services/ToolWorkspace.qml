@@ -120,5 +120,13 @@ QtObject {
         ingressMessage = '';
         pendingInput = { value: value, compatibleIds: compatibleIds, targetId: targetId || '' };
     }
-    function clearIngress() { pendingInput = null; deliveryOutput = ''; }
+    function clearIngress() {
+        // The confirmation belongs only to the pending input. Cancel (or a
+        // successful delivery) cannot leave a preset/choice for a later file.
+        pendingInput = null;
+        deliveryOutput = '';
+        preset = null;
+        nextChoice = '';
+        ingressMessage = '';
+    }
 }

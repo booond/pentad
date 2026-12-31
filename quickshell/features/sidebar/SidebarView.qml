@@ -347,6 +347,10 @@ Item {
     }
     // PluginHost loads arbitrary widget components; every view is created for one instance.
     function receivingView(view) { return view && view.instanceId === root.activeInstanceId; }
+    function cancelIncoming() {
+        root.toolState.clearIngress();
+        ingressError = '';
+    }
     function applyIncoming(choice) {
         const pending = root.toolState.pendingInput;
         const id = root.toolState.selectedTool;
@@ -555,7 +559,7 @@ Item {
                         width: parent.width; spacing: Metrics.space2
                         SidebarButton { text: 'Replace'; visible: !!root.ingressError; requestedEnabled: !!root.toolState.pendingInput && root.toolState.pendingInput.compatibleIds.indexOf(root.toolState.selectedTool) >= 0; onClicked: root.applyIncoming('replace') }
                         SidebarButton { text: 'Append'; visible: !!root.ingressError && !!activeTool.view && !!activeTool.view.canAppendInput; requestedEnabled: !!root.toolState.pendingInput; onClicked: root.applyIncoming('append') }
-                        SidebarButton { text: 'Cancel'; onClicked: root.toolState.clearIngress() }
+                        SidebarButton { text: 'Cancel'; onClicked: root.cancelIncoming() }
                     }
                     PentadText {
                         visible: !!root.ingressError || !!root.toolState.ingressMessage
