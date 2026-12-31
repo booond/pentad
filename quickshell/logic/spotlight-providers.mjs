@@ -357,6 +357,36 @@ export function parseCliphistLine(line) {
   return { id, isBinary: true, preview: info ? `PNG image (${info})` : 'PNG image' };
 }
 
+// The provider can only search the first MAX_CLIPS valid rows. Walk the
+// native list once, without allocating strings/objects for the unused tail.
+export function parseCliphistList(text) {
+  if (typeof text !== 'string' || !text.length) return [];
+  const entries = [];
+  let start = 0;
+  while (start < text.length && entries.length < MAX_CLIPS) {
+    const next = text.indexOf('\n', start);
+    const end = next < 0 ? text.length : next;
+    if (end - start <= 8192) {
+      const entry = parseCliphistLine(text.slice(start, end));
+      if (entry !== null) entries.push(entry);
+    }
+    if (next < 0) break;
+    start = next + 1;
+  }
+  return entries;
+}
+
+// A changed source list can recycle IDs after an external wipe. Do not retain
+// decoded previews across a change; an identical list preserves warm previews.
+export function sameClipboardEntries(before, after) {
+  if (before.length !== after.length) return false;
+  for (let index = 0; index < before.length; index++) {
+    const entry = before[index], next = after[index];
+    if (entry.id !== next.id || entry.isBinary !== next.isBinary || entry.preview !== next.preview) return false;
+  }
+  return true;
+}
+
 // What a clipboard entry holds, for its glyph and preview: image, link, color, path or text.
 export function clipboardKind(entry) {
   if (!entry || entry.isBinary) return 'image';

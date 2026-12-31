@@ -111,14 +111,68 @@ QtObject {
     readonly property var dedupCatalog: dedupIndexWanted && gameDedupKey
         ? GameIdentity.restoreSteamApps(catalog, Sources.withoutSourceLinks(catalog, JSON.parse(gameDedupKey)), steamRoutes) : null
     property var clipboard: []
+    // One query-independent native list request per active clipboard visit.
+    // No completed list reply is reused as a substitute for a fresh read.
+    property var clipboardFlight: null
+    property int clipboardPreviewEpoch: 0
     readonly property bool clipboardMode: query.trim() === 'cb' || query.trim().startsWith('cb ')
     property string clipboardRecovery: ''
     property bool clipboardWatchWanted: false
     readonly property bool clipboardWatching: clipboardWatchWanted && clipboardWatch.running
     readonly property string clipboardRecoveryAction: ClipboardRecovery.recoveryAction(clipboardRecovery, clipboardWatching)
     function applyClipboardReply(result) {
-        clipboard = result.ok ? String(result.text || '').split('\n').map(Search.parseCliphistLine).filter(item => item !== null) : [];
+        const entries = result.ok ? Search.parseCliphistList(result.text) : [];
+        if (!result.ok || !Search.sameClipboardEntries(clipboard, entries)) {
+            clearClipboardPreviews();
+            clipboard = entries;
+        }
         clipboardRecovery = ClipboardRecovery.clipboardRecovery(result, clipboardWatching);
+    }
+    function clearClipboardPreviews() {
+        clipboardPreviewEpoch++;
+        selectionTimer.stop();
+        selectionImage = ''; selectionText = null; previewImage = '';
+        imageCache.clear(); textCache.clear();
+    }
+    function releaseClipboard() {
+        // Retire both the native reply and any pending decode for this visit.
+        const hadRows = results.some(item => item.category === 'clipboard');
+        if (!clipboardFlight && !clipboard.length && !hadRows && !imageCache.size && !textCache.size
+                && !selectionText && !selectionImage && !clipboardMode) return;
+        clipboardFlight = null;
+        clipboard = [];
+        clearClipboardPreviews();
+        clipboardRecovery = '';
+        dispatcher.cancel();
+        dispatcher = Dispatch.createSearchDispatcher([]);
+        if (hadRows) { results = []; selectedIndex = 0; }
+        if (session.results.some(item => item.category === 'clipboard')) {
+            session.results = []; session.selected = 0;
+        }
+    }
+    function requestClipboardList(token) {
+        if (!visible || !clipboardMode || services.preview || services.safeMode) {
+            applyClipboardReply({ok:false,reason:'denied'});
+            accept(token);
+            return;
+        }
+        // The list does not depend on search text. A second search while it
+        // is in flight waits for the same reply, but only its latest token
+        // may publish. Every search after completion still asks cliphist.
+        if (clipboardFlight && session.live(clipboardFlight.token)) {
+            clipboardFlight.token = token;
+            return;
+        }
+        const flight = {token};
+        clipboardFlight = flight;
+        requestLatest('clipboard-list', {operation:'clipboard-list'}, result => {
+            if (clipboardFlight !== flight) return;
+            clipboardFlight = null;
+            const latest = flight.token;
+            if (!session.current(latest) || !visible || !clipboardMode || services.preview || services.safeMode) return;
+            applyClipboardReply(result);
+            accept(latest);
+        });
     }
     function retryClipboard() {
         if (!visible || !clipboardMode || pending || services.preview || services.safeMode) return false;
@@ -170,8 +224,20 @@ QtObject {
     property Connections clipboardSafety: Connections {
         target: root.services
         ignoreUnknownSignals: true
-        function onSafeModeChanged() { if (root.services.safeMode) root.stopClipboardWatch(); }
-        function onPreviewChanged() { if (root.services.preview) root.stopClipboardWatch(); }
+        function onSafeModeChanged() {
+            if (root.services.safeMode) {
+                root.stopClipboardWatch();
+                if (root.visible && root.clipboardMode) root.close();
+                else root.releaseClipboard();
+            }
+        }
+        function onPreviewChanged() {
+            if (root.services.preview) {
+                root.stopClipboardWatch();
+                if (root.visible && root.clipboardMode) root.close();
+                else root.releaseClipboard();
+            }
+        }
     }
     property var files: []
     // The text `files` answers; the live index ranks its files for exactly this text.
@@ -358,6 +424,7 @@ QtObject {
         if (visible) {
             session.revision++; dispatcher.cancel(); searchPending = true;
             const mode = Intent.detectIntent(query).mode;
+            if (mode !== 'clipboard') releaseClipboard();
             if (mode === 'file' || mode === 'filter' || mode === 'assistant') { results = []; selectedIndex = 0; }
             queryTimer.restart();
         }
@@ -369,6 +436,10 @@ QtObject {
     onSelectedIndexChanged: session.selected = selectedIndex
     onSelectedResultChanged: {
         if (page === 'launch-profiles' && selectedResult?.id !== launchApp || page === 'actions' && selectedResult?.id !== openMenuTarget) back();
+        if (!clipboardMode || services.preview || services.safeMode) {
+            selectionTimer.stop(); selectionImage = ''; selectionText = null;
+            return;
+        }
         const id = imageId(selectedResult), textId = clipTextId(selectedResult);
         selectionImage = id ? imageCache.get(id) || '' : '';
         selectionText = textId ? textCache.get(textId) || null : null;
@@ -379,16 +450,8 @@ QtObject {
         interval: 50
         onTriggered: {
             const result = root.selectedResult, id = root.imageId(result), textId = root.clipTextId(result);
-            if (root.visible && textId) {
-                const token = root.session.token();
-                root.requestLatest('selection-text', { operation: 'text-clip', id: textId }, reply => {
-                    if (!root.session.live(token) || root.selectedResult?.id !== result.id || !reply.ok) return;
-                    root.textCache.set(textId, reply);
-                    while (root.textCache.size > 32) root.textCache.delete(root.textCache.keys().next().value);
-                    root.selectionText = reply;
-                });
-            }
-            if (!root.visible || !id) return;
+            if (textId) root.loadText(textId, result.id);
+            if (!root.visible || !root.clipboardMode || !id || root.services.preview || root.services.safeMode) return;
             root.loadImage(id, 'selection-image', reply => {
                 if (root.selectedResult?.id !== result.id || !reply.ok) return;
                 root.selectionImage = reply.image;
@@ -666,12 +729,13 @@ QtObject {
             });
         }
     }
-    // The overlay fades out after close(), so what it shows stays until the fade is over.
+    // Normal results stay for the fade; clipboard data is retired immediately.
     property Timer resetTimer: Timer { interval: 250; onTriggered: if (!root.visible) root.reset() }
     function close() {
         if (!visible) return;
         visible = false; menuEpoch++; session.close(); dispatcher.cancel(); queryTimer.stop();
         searchPending = false; actionPending = false;
+        releaseClipboard();
         resetTimer.restart();
     }
     function reset() {
@@ -679,7 +743,7 @@ QtObject {
         query = ''; results = []; rankedQuery = ''; selectedIndex = 0; page = 'results';
         searchPending = false; actionPending = false; previewImage = ''; error = ''; status = '';
         files = []; filesQuery = ''; fileSearchNotice = ''; sourceAnswered = ({}); windows = []; openWindows = []; selectionImage = ''; imageCache.clear(); moveDirection = 1;
-        selectionText = null; textCache.clear();
+        selectionText = null; textCache.clear(); clipboard = []; clipboardFlight = null;
         folderFallback = null; clipboardRecovery = '';
     }
     function clipTextId(result) {
@@ -688,10 +752,23 @@ QtObject {
     function imageId(result) {
         return result?.category === 'clipboard' && result.preview?.type === 'image' ? result.preview.metadata.ID : '';
     }
+    function loadText(id, targetId) {
+        if (!visible || !clipboardMode || services.preview || services.safeMode) return;
+        const token = session.token(), epoch = clipboardPreviewEpoch;
+        requestLatest('selection-text', { operation: 'text-clip', id: id }, reply => {
+            if (!session.live(token) || epoch !== clipboardPreviewEpoch || !clipboardMode
+                    || services.preview || services.safeMode || selectedResult?.id !== targetId || !reply.ok) return;
+            textCache.set(id, reply);
+            while (textCache.size > 32) textCache.delete(textCache.keys().next().value);
+            selectionText = reply;
+        });
+    }
     function loadImage(id, key, done) {
-        const token = session.token();
+        if (!visible || !clipboardMode || services.preview || services.safeMode) return;
+        const token = session.token(), epoch = clipboardPreviewEpoch;
         requestLatest(key, { operation: 'preview-clip', id: id }, reply => {
-            if (!session.live(token)) return;
+            if (!session.live(token) || epoch !== clipboardPreviewEpoch || !clipboardMode
+                    || services.preview || services.safeMode) return;
             if (reply.ok) {
                 imageCache.delete(id); imageCache.set(id, reply.image);
                 while (imageCache.size > imageCacheLimit) imageCache.delete(imageCache.keys().next().value);
@@ -816,11 +893,7 @@ QtObject {
             if (!askDraftAvailable) error = tr('Pentad chat is unavailable');
             accept(token);
         } else if (clean === 'cb' || clean.startsWith('cb ')) {
-            requestLatest('clipboard-list', { operation: 'clipboard-list' }, result => {
-                if (!session.current(token)) return;
-                applyClipboardReply(result);
-                accept(token);
-            });
+            requestClipboardList(token);
         } else if (clean.startsWith(':')) {
             if (!layoutsLoaded && !Array.isArray(emojiOptions.languages)) {
                 request({ operation: 'keyboard-layouts' }, reply => {
@@ -1200,7 +1273,7 @@ QtObject {
             actionPending = session.actionPending;
             if (!current) return;
             if (!reply.ok) { error = tr(openFolder ? 'Could not open the folder.' : 'Could not complete this action.'); return; }
-            if (remove) { page = 'results'; search(); }
+            if (remove) { if (result.category === 'clipboard') clearClipboardPreviews(); page = 'results'; search(); }
             else if (keepOpen) { page = 'results'; status = tr('Copied'); }
             else {
                 close();

@@ -7,7 +7,7 @@ import { detectIntent } from '../../quickshell/logic/spotlight-intent.mjs';
 import { createSearchDispatcher, LauncherSession, moveGridSelection, parseHistory, rankResults, recordLaunch, restoreHomeTile, togglePinned } from '../../quickshell/logic/spotlight-dispatch.mjs';
 import {
   createAppsProvider, createClipboardProvider, createFilesProvider, fileKind, fileKindIcons, formatFileSize, searchFileEntries, createDefaultProviders, createMathProvider, createWebSearchProvider,
-  evaluateExpression, fuzzyScore, wordStartScore, layoutMatch, localMatchOrder, keyboardEmojiLayouts, parseCliphistLine, parseEmojiPreferences,
+  evaluateExpression, fuzzyScore, wordStartScore, layoutMatch, localMatchOrder, keyboardEmojiLayouts, parseCliphistLine, parseCliphistList, sameClipboardEntries, parseEmojiPreferences,
   resolveEmojiLanguages, searchClipboardEntries, searchEmojiRecords, clipboardKind, pasteKeys, parseSpotlightOptions,
   searchIndexedApps, fileRevealCommands, quickLookUri, selectionUri,
 } from '../../quickshell/logic/spotlight-providers.mjs';
@@ -402,6 +402,30 @@ test('cliphist parsing rejects unsafe IDs and clipboard results stay bounded', a
   assert.equal((await provider.search('cb token')).length, 30);
 });
 
+test('cliphist list bounds parsing at the same first 1000 valid entries, preserving exact search results', () => {
+  const ordinary = Array.from({length:8500},(_,i) => i % 17 === 0 ? 'malformed' : (8500-i) + '\tfixture ' + i);
+  const raw = ['', 'bad', '7\tUnicode Україна\r', '8\t[[ binary data 1920x1080 png 245 KB ]]',
+    '9\t' + 'x'.repeat(8193), '7\tduplicate id', ...ordinary, '10\tno trailing newline'].join('\n');
+  const previous = raw.split('\n').map(parseCliphistLine).filter(entry => entry !== null);
+  const bounded = parseCliphistList(raw);
+  assert.equal(bounded.length,1000);
+  assert.deepEqual(bounded,previous.slice(0,1000));
+  for (const q of ['', 'fixture', 'Україна', 'duplicate', 'image', 'never matches']) {
+    assert.deepEqual(searchClipboardEntries(q,bounded),searchClipboardEntries(q,previous));
+  }
+  for(const sample of ['', '\n', 'bad', '1\tx', '1\tx\r\n', '1\t'+'x'.repeat(8193)+'\n2\ty'])
+    assert.deepEqual(parseCliphistList(sample), sample.split('\n').map(parseCliphistLine).filter(Boolean));
+  assert.deepEqual(parseCliphistList(null),[]);
+  assert.deepEqual(parseCliphistList({text:'1\tfixture'}),[]);
+});
+
+test('clipboard snapshot comparison detects recycled IDs, metadata and ordering changes', () => {
+  const entries = parseCliphistList('42\tfixture\n41\t[[ binary data 2x3 ]]');
+  assert.ok(sameClipboardEntries(entries,parseCliphistList('42\tfixture\n41\t[[ binary data 2x3 ]]')));
+  for (const next of [[], entries.slice().reverse(), parseCliphistList('42\tchanged\n41\t[[ binary data 2x3 ]]'),
+    parseCliphistList('42\tfixture\n41\t[[ binary data 3x2 ]]'),parseCliphistList('43\tfixture\n41\t[[ binary data 2x3 ]]')])
+    assert.equal(sameClipboardEntries(entries,next),false);
+});
 test('clipboard entries are classified for their glyph and preview', () => {
   const kind = preview => clipboardKind({ id: '1', isBinary: false, preview });
   assert.equal(clipboardKind({ id: '1', isBinary: true, preview: 'PNG image' }), 'image');
