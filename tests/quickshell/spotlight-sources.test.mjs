@@ -441,3 +441,57 @@ test('dispatcher avoids scheduling sources with no route and preserves ordered r
   assert.deepEqual(await pending, []);
   assert.equal(calls, 0, 'cancelled dispatch schedules no source search');
 });
+
+test('window icons preserve first catalog match, suffix case, fallback and sparse entries', () => {
+  const long = 'x'.repeat(127);
+  const catalog = [
+    {id: 'org.first.App.desktop', iconName: ''},
+    {id: 'org.exact.APP.desktop', iconName: 'later-match'},
+    {id: 'org.UP.DESKTOP', iconName: 'upper-suffix'},
+    {id: 'org.example.bar.desktop', iconName: 'bar-icon'},
+    {id: long + '.desktop', iconName: 'bounded-icon'},
+    {id: 'constructor.desktop', iconName: 'constructor-icon'},
+    {id: '__proto__.desktop', iconName: 'proto-icon'},
+  ];
+  assert.equal(windowIcon('  org.exact.APP  ', catalog), 'org.exact.APP', 'earlier suffix match without an icon wins over later full match');
+  assert.equal(windowIcon('Desktop', catalog), 'upper-suffix', 'strip only the original case-sensitive .desktop suffix');
+  assert.equal(windowIcon('UP', catalog), 'UP');
+  assert.equal(windowIcon('different.BAR', catalog), 'bar-icon');
+  assert.equal(windowIcon('constructor', catalog), 'constructor-icon');
+  assert.equal(windowIcon('__proto__', catalog), 'proto-icon');
+  assert.equal(windowIcon('', catalog), 'application-x-executable');
+  const sparse = [, {id: 'example.', iconName: 'later-empty-key'}];
+  assert.equal(windowIcon('example.', sparse), 'example.', 'find visits sparse slots and first empty key wins');
+  const windows = ['org.exact.APP', 'Other.App', 'Desktop', 'UP', 'different.BAR', long + ' Z', 'constructor', '__proto__', '', 'missing.'].map((cls, i) => ({
+    address: '0x' + (i + 1).toString(16), instanceId: 'w' + i, title: 'Fixture', class: cls, workspace: i,
+  }));
+  const rows = searchWindows('fixture', windows, catalog);
+  for (const row of rows) {
+    assert.equal(row.icon, windowIcon(row.subtitle, catalog));
+    assert.equal(row.actions[0].data.instanceId, windows.find(w => w.address === row.actions[0].data.address).instanceId);
+  }
+  assert.equal(rows.find(row => row.subtitle === long + ' ').icon, 'bounded-icon', 'bounded class can end with a space; icon lookup re-trims');
+  const sparseWindows = [{address: '0x1', title: 'Fixture', class: 'example.'}, {address: '0x2', title: 'Fixture', class: 'other.'}];
+  assert.deepEqual(searchWindows('fixture', sparseWindows, sparse).map(row => row.icon), ['example.', 'other.']);
+});
+
+test('retained window icons scan each catalog entry once and never persist lookup state', () => {
+  let reads = 0;
+  const catalog = Array.from({length: 2000}, (_, i) => ({get id() {reads++; return 'org.fixture.App' + i + '.desktop';}, iconName: 'icon-' + i}));
+  const windows = Array.from({length: 10}, (_, i) => ({address: '0x' + (i + 1).toString(16), instanceId: 'id-' + i, title: 'Fixture', class: 'org.fixture.App' + (1999 - i)}));
+  const result = searchWindows('fixture', windows, catalog);
+  assert.equal(result.length, 10);
+  assert.equal(reads, 2000, 'ten distinct late matches share exactly one catalog scan');
+  assert.ok(result.every(row => row.icon === 'icon-' + (1999 - Number(row.actions[0].data.instanceId.slice(3)))));
+  reads = 0;
+  catalog[1999].iconName = 'changed-icon';
+  assert.equal(searchWindows('fixture', windows, catalog).find(row => row.actions[0].data.instanceId === 'id-0').icon, 'changed-icon');
+  assert.equal(reads, 2000, 'a new query starts a fresh local lookup');
+  reads = 0;
+  assert.deepEqual(searchWindows('missing', windows, catalog), []);
+  assert.equal(reads, 0, 'no retained windows means no catalog scan');
+  reads = 0;
+  const emptyClass = windows.slice(0, 2).map(window => ({...window, class: ''}));
+  assert.ok(searchWindows('fixture', emptyClass, catalog).every(row => row.icon === 'application-x-executable'));
+  assert.equal(reads, 0, 'empty classes require no icon lookups');
+});

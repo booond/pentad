@@ -355,17 +355,40 @@ export function createSourceProvider(source, items, answered = '') {
   };
 }
 
+// The previous full-ID equality implies equality of the last dot segment.
+// Keep the first catalog entry whose final segment matches, including an entry
+// without an icon (do not skip it in favor of a later duplicate).
+const lastIdSegment = id => id.slice(id.lastIndexOf('.') + 1);
+const windowClassKey = name => lastIdSegment(name.toLowerCase());
+const desktopClassKey = entry => lastIdSegment(String(entry?.id || '').replace(/\.desktop$/, '').toLowerCase());
+
 // Open windows from Hyprland. `apps` is the application catalog, used to find each window's icon.
 export function windowIcon(windowClass, apps = []) {
   const name = String(windowClass || '').trim();
   if (!name) return 'application-x-executable';
-  const lower = name.toLowerCase();
-  const short = lower.split('.').pop();
-  const app = (Array.isArray(apps) ? apps : []).find(entry => {
-    const id = String(entry?.id || '').replace(/\.desktop$/, '').toLowerCase();
-    return id === lower || id.split('.').pop() === short;
-  });
+  const short = windowClassKey(name);
+  const app = (Array.isArray(apps) ? apps : []).find(entry => desktopClassKey(entry) === short);
   return app?.iconName || name;
+}
+
+// One search-local pass for the retained rows, rather than one catalog scan per
+// row. Only keep the requested keys and stop once every key has its first match.
+function retainedWindowIcons(rows, apps) {
+  if (rows.length < 2) return name => windowIcon(name, apps);
+  const wanted = new Set(), matches = new Map();
+  for (const row of rows) {
+    const name = row.windowClass.trim();
+    if (name) wanted.add(windowClassKey(name));
+  }
+  if (Array.isArray(apps)) for (let i = 0, length = apps.length; i < length && wanted.size; i++) {
+    const entry = apps[i], key = desktopClassKey(entry);
+    if (wanted.delete(key)) matches.set(key, entry);
+  }
+  return raw => {
+    // cleanText bounds the class after trimming; truncation can expose a trailing space.
+    const name = raw.trim();
+    return name ? matches.get(windowClassKey(name))?.iconName || name : 'application-x-executable';
+  };
 }
 
 export function searchWindows(query, windows, apps = [], layoutQueries = []) {
@@ -384,9 +407,11 @@ export function searchWindows(query, windows, apps = [], layoutQueries = []) {
   }
   // An icon lookup can walk the entire app list. Resolve only the retained windows,
   // even when a short alternate spelling matches hundreds of browser tabs.
-  return results.sort(localMatchOrder).slice(0, 10).map(({ address, instanceId, title, windowClass, workspace, score, layoutQuery }) => ({
+  const retained = results.sort(localMatchOrder).slice(0, 10);
+  const iconFor = retainedWindowIcons(retained, apps);
+  return retained.map(({ address, instanceId, title, windowClass, workspace, score, layoutQuery }) => ({
     id: `window-${address}`, category: 'window', title: title || windowClass, subtitle: windowClass,
-    icon: windowIcon(windowClass, apps), score, workspace, layoutQuery,
+    icon: iconFor(windowClass), score, workspace, layoutQuery,
     actions: [action('focus-window', 'Switch to window', 'Enter', instanceId ? { address, instanceId } : { address })],
     preview: { type: 'window', content: title, metadata: { Application: windowClass, Workspace: workspace } },
   }));

@@ -55,13 +55,13 @@ test('wrong-layout hits get normal launch and focus actions but no fuzzy, keywor
   assert.deepEqual(Sources.searchWindows(text, [window]), []);
 });
 
-test('window suggestions look up icons only for the retained rows', () => {
+test('window suggestions batch icon lookup for the retained rows', () => {
   let lookups = 0;
   const apps = [{ get id() { lookups++; return 'firefox.desktop'; } }];
   const windows = Array.from({ length: 200 }, (_, i) => ({ ...window, address: '0x' + i.toString(16) }));
   const rows = Sources.searchWindows(text, windows, apps, ['firefox']);
   assert.equal(rows.length, 10);
-  assert.equal(lookups, rows.length);
+  assert.equal(lookups, 1, 'ten retained windows of one class share the first catalog lookup');
 });
 
 test('pinned suggestions never outrank direct matches or crowd them out of provider limits', () => {
