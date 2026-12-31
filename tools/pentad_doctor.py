@@ -114,7 +114,11 @@ FEATURES = (
     Feature("Archives", (program("7z", "7zip"), program("zstd"))),
     # tesseract alone makes pacman ask which of 128 language packs to install, with Afrikaans first.
     Feature("Text recognition", (program("tesseract", "tesseract tesseract-data-eng"),)),
-    Feature("QR codes", (program("zbarimg", "zbar"), program("qrencode"))),
+    Feature("Scan QR codes", (program("zbarimg", "zbar"),)),
+    Feature("Phone link QR code", (program("qrencode"),)),
+    # The standalone owner is not yet a published Arch package. Do not offer
+    # a pacman install until a reviewed, compatible artifact is available.
+    Feature("Styled QR code", (Need("program", "pentad-tools"), program("qrencode"))),
     Feature("Translation", (program("trans", "translate-shell"), program("jq")), any_of=True),
     Feature("YAML widget", (program("yq", "go-yq"),)),
     Feature("Model provider keys in the keyring",

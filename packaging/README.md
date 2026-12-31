@@ -80,7 +80,8 @@ Optional. A missing program only turns off the feature that uses it:
 | File picker, shelf previews | PyGObject (`python-gobject`) with xdg-desktop-portal, or `zenity` for the picker |
 | Image tools, wallpaper colors | `magick` (`imagemagick`) |
 | Audio and video, PDF, archives | `ffmpeg`, `qpdf`, `gs` (`ghostscript`), `pdftoppm` and `pdftotext` (`poppler`), `7z` (`7zip`), `zstd` |
-| Text recognition, QR codes | `tesseract` with `tesseract-data-eng`, `zbarimg` (`zbar`), `qrencode` |
+| Text recognition, QR scanning, phone link QR | `tesseract` with `tesseract-data-eng`, `zbarimg` (`zbar`), `qrencode` |
+| Styled QR code widget | Compatible [Pentad Tools](https://github.com/maxxxbond/pentad-tools) executable with QR protocol 1 and its native encoder |
 | Subtitles, trim silence (media tool) | `whisper-ctranslate2` and, to trim, `auto-editor`; neither is in the Arch repositories, so install both with `pipx install whisper-ctranslate2 auto-editor`. The first run downloads the chosen Whisper model (`small` by default) from Hugging Face into `~/.cache/huggingface` |
 | Model provider keys in the keyring | `secret-tool` (`libsecret`) with a Secret Service such as GNOME Keyring or KWallet |
 | Translation, YAML widget, LocalSend | `trans` (`translate-shell`) or `jq`, `yq` (`go-yq`), `localsend` |
@@ -95,6 +96,18 @@ Pentad serves desktop notifications and draws the wallpaper itself: the one chos
 Google's 3D emoji (`noto-fonts-emoji-3d`, the style of Android 17) come as an sbix font with the same family name as the flat Noto emoji. Qt Quick draws sbix glyphs blank, and fontconfig prefers that font, so on its own it leaves Pentad and other Qt programs without emoji. With fontTools (`python-fonttools`) installed, `pentad start` rewrites the same pictures in the CBDT format of the flat Noto font to `~/.local/share/fonts/pentad/` and hides the other "Noto Color Emoji" files with `~/.config/fontconfig/conf.d/90-pentad-emoji-3d.conf`, so every program uses the copy. It converts again after the package is updated, and removes both files after it is uninstalled. The first start after an install takes about two seconds longer; later starts only compare the file's size and date.
 
 The native screenshot editor needs no external annotation application. `xdg-user-dir` is used when available to find the Pictures folder. Right-click the screenshot button to configure shortcuts and export a Hyprland Lua fragment; the fragment is not activated automatically.
+
+The styled QR widget is a client of Pentad Tools, not an independent renderer.
+It checks `pentad-tools list` once when first used and accepts only its QR
+protocol 1 catalog. Preview and export pass JSON through stdin to
+`pentad-tools qr --protocol 1`. No QR payload goes into process arguments;
+themes and both image formats are owned by the standalone application.
+If the owner is absent or incompatible, the widget explains the dependency
+and offers Retry. The basic phone-link QR and existing scanning tools are
+unaffected. Packaging gate: before merging this migration, make a reviewed
+compatible Tools artifact available to users and add the actual signed package
+dependency to every applicable package and ISO. Do not substitute an unpinned
+source checkout or download code at runtime.
 
 ## Arch package
 

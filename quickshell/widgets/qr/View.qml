@@ -18,6 +18,9 @@ Item {
     property string shownSvg: ''
     property string madeFrom: ''
     property string themeId: 'manual'
+    property var qrThemes: [{ id: 'manual', label: 'Manual' }]
+    property string toolsState: 'idle'
+    property bool discoveryStarted: false
     property string styleId: 'classic'
     property string customForeground: Tools.qrStyles[1].foreground
     property string customBackground: Tools.qrStyles[0].background
@@ -39,7 +42,6 @@ Item {
     property int saveScaleChoice: 8
     property var cachedMatrix: null
     property string generationInput: ''
-    readonly property string qrHelper: decodeURIComponent(Qt.resolvedUrl('../../helpers/pentad_qr.py').toString().replace(/^file:\/\//, ''))
     property string saveFormat: 'PNG'
     property string saveChoice: 'PNG'
     property int sourceRevision: 0
@@ -86,7 +88,7 @@ Item {
     function pickTheme(value) {
         if (themeId === value)
             return;
-        const theme = Tools.qrThemes.find(item => item.id === value);
+        const theme = qrThemes.find(item => item.id === value);
         if (!theme)
             return;
         themeId = value;
@@ -143,11 +145,45 @@ Item {
         if (styleId === 'custom')
             invalidateCode();
     }
+    function discoverTools() {
+        if (toolsState === 'checking' || discovery.running)
+            return;
+        toolsState = 'checking';
+        discoveryStarted = false;
+        discoveryDeadline.restart();
+        discovery.running = true;
+    }
+    function finishDiscovery(code, status) {
+        if (toolsState !== 'checking')
+            return;
+        discoveryDeadline.stop();
+        const themes = discoveryStarted && code === 0 && status === 0 ? Tools.qrCatalogResult(discovery.stdout.text || '') : null;
+        if (!themes) {
+            toolsState = 'unavailable';
+            message = services.text('QR generation unavailable. Install compatible Pentad Tools and retry.');
+            return;
+        }
+        qrThemes = themes;
+        themeId = 'manual';
+        toolsState = 'ready';
+        message = '';
+        generate();
+    }
     function generate() {
         if (!source.text.trim())
             return;
         if (Tools.utf8Length(source.text) > maxBytes) {
             message = services.text('QR input is limited to 4 KiB.');
+            return;
+        }
+        if (toolsState === 'idle') {
+            discoverTools();
+            return;
+        }
+        if (toolsState === 'checking')
+            return;
+        if (toolsState !== 'ready') {
+            message = services.text('QR generation unavailable. Install compatible Pentad Tools and retry.');
             return;
         }
         if (running) {
@@ -208,7 +244,8 @@ Item {
         } else {
             const result = Tools.qrPreviewResult(process.stdout.text || '');
             if (!startedOnce || result && result.reason === 'unavailable') {
-                message = services.text('QR generation is unavailable: qrencode or the local helper could not start.');
+                toolsState = 'unavailable';
+                message = services.text('QR generation unavailable: Pentad Tools or its QR encoder could not start. Retry after installing the dependencies.');
             } else if (code !== 0 || status !== 0) {
                 message = services.text('QR generation failed.');
             } else if (result && result.ok && result.frame === madeFrame && result.eye === madeEye && result.gradient === !!madeGradient
@@ -224,7 +261,7 @@ Item {
     }
     Process {
         id: process
-        command: ['python3', '-I', root.qrHelper]
+        command: ['pentad-tools', 'qr', '--protocol', '1']
         stdinEnabled: true
         stdout: StdioCollector {}
         stderr: StdioCollector {}
@@ -293,7 +330,7 @@ Item {
     }
     Process {
         id: exportProcess
-        command: ['python3', '-I', root.qrHelper]
+        command: ['pentad-tools', 'qr', '--protocol', '1']
         stdinEnabled: true
         stdout: StdioCollector {}
         stderr: StdioCollector {}
@@ -306,6 +343,27 @@ Item {
             root.finishExport(-1, -1)
         onExited: function (code, status) {
             root.finishExport(code, status);
+        }
+    }
+    Process {
+        id: discovery
+        command: ['pentad-tools', 'list']
+        stdout: StdioCollector {}
+        stderr: StdioCollector {}
+        onStarted: root.discoveryStarted = true
+        onRunningChanged: if (!discovery.running && !root.discoveryStarted)
+            root.finishDiscovery(-1, -1)
+        onExited: function (code, status) {
+            root.finishDiscovery(code, status);
+        }
+    }
+    Timer {
+        id: discoveryDeadline
+        interval: 4000
+        onTriggered: {
+            root.finishDiscovery(-1, -1);
+            if (discovery.running)
+                discovery.signal(9);
         }
     }
     FileDialog {
@@ -346,15 +404,22 @@ Item {
         Column {
             width: parent.width
             spacing: Metrics.space1
+            visible: root.toolsState === 'ready'
             PentadText { text: root.services.text('QR design preset'); role: 'caption'; color: Theme.tokens.textMuted }
-            PentadSegmented {
+            PentadComboBox {
+                id: themeBox
                 objectName: 'qr-theme'
                 width: parent.width
                 accessibleName: root.services.text('QR design preset')
-                segmentMinimumWidth: 56
-                options: Tools.qrThemes.map(theme => ({ value: theme.id, label: root.services.text(theme.label) }))
-                value: root.themeId
-                onActivated: function(value) { root.pickTheme(value); }
+                model: root.qrThemes.map(theme => ({ value: theme.id, label: root.services.text(theme.label) }))
+                textRole: 'label'
+                valueRole: 'value'
+                currentIndex: Math.max(0, root.qrThemes.findIndex(theme => theme.id === root.themeId))
+                onActivated: function (index) {
+                    if (index >= 0 && index < root.qrThemes.length)
+                        root.pickTheme(root.qrThemes[index].id);
+                    themeBox.currentIndex = Qt.binding(() => Math.max(0, root.qrThemes.findIndex(theme => theme.id === root.themeId)));
+                }
             }
         }
         Column {
@@ -506,7 +571,7 @@ Item {
                     margins: Metrics.space4
                 }
                 horizontalAlignment: Text.AlignHCenter
-                text: root.running ? root.services.text('Making the code…') : root.services.text('The code appears as you type.')
+                text: root.toolsState === 'checking' ? root.services.text('Checking Pentad Tools…') : root.running ? root.services.text('Making the code…') : root.services.text('The code appears as you type.')
                 role: 'caption'
                 color: Theme.tokens.textMuted
                 wrapMode: Text.Wrap
@@ -550,8 +615,8 @@ Item {
         PentadActionBar {
             objectName: 'qr-actions'
             width: parent.width
-            primaryText: root.exporting ? root.services.text('Cancel save') : root.saveFormat === 'PNG' ? root.services.text('Save PNG') : root.services.text('Save SVG')
-            primaryEnabled: root.exporting || !!root.svg
+            primaryText: root.toolsState === 'unavailable' ? root.services.text('Retry') : root.exporting ? root.services.text('Cancel save') : root.saveFormat === 'PNG' ? root.services.text('Save PNG') : root.services.text('Save SVG')
+            primaryEnabled: root.toolsState === 'unavailable' || root.exporting || !!root.svg
             actions: [
                 {
                     id: 'copy',
@@ -566,7 +631,7 @@ Item {
                     enabled: !!root.svg && root.resultTargets.length > 0
                 }
             ]
-            onPrimaryClicked: root.saveOrCancel()
+            onPrimaryClicked: root.toolsState === 'unavailable' ? root.discoverTools() : root.saveOrCancel()
             onActivated: function (id) {
                 if (!root.svg)
                     return;

@@ -231,17 +231,6 @@ export const qrFrames = Object.freeze([
   Object.freeze({ id: 'corners', label: 'Corners' }),
 ]);
 
-// Original local themes, not external image assets. A theme only sets editable options.
-export const qrThemes = Object.freeze([
-  Object.freeze({ id: 'manual', label: 'Manual' }),
-  Object.freeze({ id: 'glacier', label: 'Glacier', foreground: '#123A59', background: '#E8F7FF', gradient: '#0B4B50',
-    eyeOuter: '#0B2B4D', eyeCenter: '#26538A', shape: 'rounded', frame: 'outline', eye: 'rounded' }),
-  Object.freeze({ id: 'berry', label: 'Berry', foreground: '#4D184E', background: '#FFF1FB', gradient: '#751B49',
-    eyeOuter: '#4D184E', eyeCenter: '#6B1F46', shape: 'dots', frame: 'none', eye: 'ring' }),
-  Object.freeze({ id: 'amber', label: 'Amber', foreground: '#0F172A', background: '#FFF8E7', gradient: '#6B3B16',
-    eyeOuter: '#0F172A', eyeCenter: '#5D3212', shape: 'rounded', frame: 'corners', eye: 'duotone' }),
-]);
-
 export const qrEyes = Object.freeze([
   Object.freeze({ id: 'square', label: 'Square' }),
   Object.freeze({ id: 'rounded', label: 'Rounded' }),
@@ -257,6 +246,38 @@ export function qrAppearance(style, foreground, background, gradient = '', eyeOu
   const colors = [gradient, eyeOuter, eyeCenter].map(value => value === '' ? '' : qrPalette('custom', value, '#' + base.background)?.foreground ?? null);
   if (colors.includes(null)) return null;
   return { foreground: base.foreground, background: base.background, gradient: colors[0], eyeOuter: colors[1], eyeCenter: colors[2] };
+}
+
+// Renderer presets belong to Pentad Tools, not the Shell. Only supported
+// protocol-1 metadata becomes editable UI state; nothing here executes a command.
+export function qrCatalogResult(output) {
+  if (typeof output !== 'string' || output.length > 524288) return null;
+  try {
+    const result = JSON.parse(output);
+    if (result?.protocol !== 1 || result.qrProtocol !== 1 || !Array.isArray(result.qrThemes)
+        || result.qrThemes.length < 1 || result.qrThemes.length > 16) return null;
+    const themes = [{ id: 'manual', label: 'Manual' }];
+    const ids = new Set(['manual']);
+    for (const theme of result.qrThemes) {
+      if (!theme || typeof theme.id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(theme.id)
+          || ids.has(theme.id) || typeof theme.label !== 'string' || !theme.label.trim()
+          || theme.label.length > 40 || /[\x00-\x1f\x7f]/.test(theme.label)
+          || !qrShapes.some(item => item.id === theme.shape)
+          || !qrFrames.some(item => item.id === theme.frame)
+          || !qrEyes.some(item => item.id === theme.eye)) return null;
+      const inks = ['foreground', 'background', 'gradient', 'eyeOuter', 'eyeCenter'].map((key, index) => {
+        const value = theme[key];
+        if (index >= 2 && (value === undefined || value === '')) return '';
+        return typeof value === 'string' && /^[a-f0-9]{6}$/i.test(value) ? '#' + value.toUpperCase() : null;
+      });
+      if (inks.includes(null) || !qrAppearance('custom', ...inks)) return null;
+      const [foreground, background, gradient, eyeOuter, eyeCenter] = inks;
+      themes.push({ id: theme.id, label: theme.label, foreground, background, gradient, eyeOuter, eyeCenter,
+        shape: theme.shape, frame: theme.frame, eye: theme.eye });
+      ids.add(theme.id);
+    }
+    return themes;
+  } catch (error) { return null; }
 }
 
 // A helper result is bounded before parsing. The owned matrix has no paths or native objects.

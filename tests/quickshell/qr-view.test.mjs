@@ -7,10 +7,14 @@ import * as Tools from '../../quickshell/logic/tool-catalog.mjs';
 const qml = await readFile(new URL('../../quickshell/widgets/qr/View.qml', import.meta.url), 'utf8');
 const matrix = Array.from({length: 21}, () => '0'.repeat(21));
 const fixtureSvg = tag => `<svg viewBox="0 0 29 29"><g transform="translate(4,4)">${tag}</g></svg>`;
+const ownerCatalog = JSON.stringify({protocol:1, qrProtocol:1, qrThemes:[
+  {id:'glacier',label:'Glacier',foreground:'123A59',background:'E8F7FF',gradient:'0B4B50',eyeOuter:'0B2B4D',eyeCenter:'26538A',shape:'rounded',frame:'outline',eye:'rounded'},
+  {id:'berry',label:'Berry',foreground:'4D184E',background:'FFF1FB',shape:'dots',frame:'none',eye:'ring'}
+]});
 const maxInput = '\u{1f642}'.repeat(1024);
 
 // Run the actual view's JavaScript with fake processes, not the live clipboard or file dialog.
-function view() {
+function view(ready = true) {
   const methods = qml.match(/^    function \w+\([^\n]*\) \{.*?^    \}/gms);
   const initialState = Object.fromEntries([...qml.matchAll(/^    (?:readonly )?property (?:bool|int|string) (\w+): (true|false|-?\d+|'[^']*')$/gm)]
     .map(([, key, value]) => [key, value.startsWith("'") ? value.slice(1,-1) : JSON.parse(value)]));
@@ -21,9 +25,9 @@ function view() {
   const worker = name => ({ running: false, stdout: { text: '' }, signal: value => events.signals.push([name, value]) });
   const clipboard = { selectAll() {}, copy() { events.copies.push(this.text); }, deselect() {} };
   const root = vm.createContext({
-    ...initialState, cachedMatrix:null, customForeground: Tools.qrStyles[1].foreground, customBackground: Tools.qrStyles[0].background, Tools, clipboard, resultTargets: ['test'],
+    ...initialState, toolsState:ready ? 'ready' : 'idle', qrThemes:Tools.qrCatalogResult(ownerCatalog), cachedMatrix:null, customForeground: Tools.qrStyles[1].foreground, customBackground: Tools.qrStyles[0].background, Tools, clipboard, resultTargets: ['test'],
     source: { text: '' }, settle: { restart() {} },
-    process: worker('generation'), exportProcess: worker('export'),
+    process: worker('generation'), exportProcess: worker('export'), discovery:worker('discovery'), discoveryDeadline:{restart() {},stop() {}},
     saveDialog: { open: () => events.opens++ },
     services: {
       text: text => text,
@@ -220,4 +224,39 @@ test('invalid optional gradient and finder colors invalidate the old preview', (
   root.setAccentColors('#EEEEEE','',''); root.generate(); assert.equal(root.svg,''); assert.equal(root.running,false); assert.match(root.message,/contrast/);
   root.setAccentColors('','#FFFFFF','');root.generate();assert.equal(root.running,false);
   root.setAccentColors('','','');root.generate();start();exit();assert.ok(root.svg);
+});
+
+// Both clients call the versioned Tools-owned renderer; the Shell ships no copy.
+test('QR preview and export invoke the installed Tools protocol with fixed argv', () => {
+  const commands = [...qml.matchAll(/command: (\[[^\n]+\])/g)].map(match => vm.runInNewContext(match[1]));
+  assert.equal(commands.length, 3);
+  assert.deepEqual(Array.from(commands[2]), ['pentad-tools','list']);
+  for (const command of commands.slice(0,2)) assert.deepEqual(Array.from(command), ['pentad-tools', 'qr', '--protocol', '1']);
+  assert.doesNotMatch(qml, /pentad_qr\.py/);
+});
+
+test('lazy discovery is single-flight, does not send source text, and generates the newest revision', () => {
+  const {root, events,edit,start}=view(false);
+  root.generate(); assert.equal(root.discovery.running,false);
+  edit('first'); root.generate(); assert.equal(root.toolsState,'checking');
+  assert.equal(root.discovery.running,true); assert.equal(root.running,false);
+  edit('latest'); root.generate(); assert.equal(events.writes.length,0);
+  root.discoveryStarted=true; root.discovery.stdout.text=ownerCatalog; root.discovery.running=false;
+  root.finishDiscovery(0,0); assert.equal(root.toolsState,'ready');
+  assert.equal(root.qrThemes[1].id,'glacier'); start();
+  assert.equal(JSON.parse(events.writes.at(-1)[1]).text,'latest');
+});
+
+test('missing or incompatible Tools never runs a renderer, retries only explicitly, and stale probe cannot publish', () => {
+  const {root,edit,events}=view(false);
+  edit('input'); root.generate(); root.discovery.running=false; root.finishDiscovery(-1,-1);
+  assert.equal(root.toolsState,'unavailable'); assert.match(root.message,/Install compatible/);
+  root.generate(); assert.equal(root.discovery.running,false); assert.equal(root.running,false);
+  root.discoverTools(); root.discoveryStarted=true; root.discovery.stdout.text='{"protocol":1,"qrProtocol":2}';
+  root.discovery.running=false; root.finishDiscovery(0,0); assert.equal(root.toolsState,'unavailable');
+  root.discoverTools(); root.discoveryStarted=true; root.finishDiscovery(-1,-1);
+  root.discovery.stdout.text=ownerCatalog; root.discovery.running=false; root.finishDiscovery(0,0);
+  assert.equal(root.toolsState,'unavailable'); assert.equal(root.running,false); assert.equal(events.writes.length,0);
+  root.discoverTools(); root.discoveryStarted=true; root.discovery.running=false;
+  edit(''); root.finishDiscovery(0,0); assert.equal(root.toolsState,'ready'); assert.equal(root.running,false);
 });

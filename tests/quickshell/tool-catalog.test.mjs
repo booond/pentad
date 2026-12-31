@@ -218,8 +218,21 @@ test('QR frames retain the module count and bound standard and high resolution P
 });
 
 test('original theme presets have independently valid accent inks and bounded design choices', async () => {
-  const {qrAppearance, qrThemes, qrEyes, qrFrames, qrShapes, qrPreviewResult}=await import('../../quickshell/logic/tool-catalog.mjs');
-  assert.deepEqual(qrThemes.map(x=>x.id), ['manual','glacier','berry','amber']);
+  const {qrAppearance, qrCatalogResult, qrEyes, qrFrames, qrShapes, qrPreviewResult}=await import('../../quickshell/logic/tool-catalog.mjs');
+  const item={id:'fixture',label:'Test preset',foreground:'123A59',background:'E8F7FF',gradient:'0b4b50',eyeOuter:'0B2B4D',eyeCenter:'26538A',shape:'rounded',frame:'outline',eye:'rounded'};
+  const catalog=themes=>JSON.stringify({protocol:1,qrProtocol:1,qrThemes:themes});
+  const qrThemes=qrCatalogResult(catalog([item]));
+  assert.deepEqual(qrThemes.map(x=>x.id), ['manual','fixture']);
+  assert.equal(qrThemes[1].gradient,'#0B4B50');
+  for(const bad of [{id:'manual'},{id:'a b'},{shape:'unknown'},{label:'a\n'},{foreground:'FFFFFF'},{gradient:'#AABBCC'},{eyeOuter:null}])
+    assert.equal(qrCatalogResult(catalog([{...item,...bad}])),null);
+  assert.equal(qrCatalogResult(catalog([item,item])),null);
+  assert.equal(qrCatalogResult(catalog([])),null);
+  assert.equal(qrCatalogResult(' '.repeat(524289)),null);
+  assert.equal(qrCatalogResult(JSON.stringify({protocol:1,qrProtocol:2,qrThemes:[item]})),null);
+  assert.equal(qrCatalogResult(JSON.stringify({protocol:2,qrProtocol:1,qrThemes:[item]})),null);
+  const optional=qrCatalogResult(catalog([{...item,gradient:undefined,eyeOuter:undefined,eyeCenter:undefined}]));
+  assert.equal(optional[1].gradient,'');
   for(const t of qrThemes.slice(1)) {
     assert.ok(qrAppearance('custom',t.foreground,t.background,t.gradient,t.eyeOuter,t.eyeCenter));
     assert.ok(qrEyes.some(x=>x.id===t.eye)); assert.ok(qrFrames.some(x=>x.id===t.frame)); assert.ok(qrShapes.some(x=>x.id===t.shape));
