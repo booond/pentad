@@ -156,6 +156,22 @@ export function sourceResult(source, item, score) {
   };
 }
 
+// Route only sources that can answer this bounded query. Both the dispatch
+// precheck and direct search use the same grammar; search rechecks the route.
+function sourceQueryMode(raw, source, answered) {
+  if (source.query) {
+    const typed = sourceQueryText(raw, source);
+    return typed && typed === answered ? 'live' : '';
+  }
+  // raw has already been trimmed and bounded, so the first character is
+  // the same command marker commandQuery would inspect after re-trimming.
+  const command = raw.startsWith(COMMAND_PREFIX);
+  if (source.commands) return command ? 'command' : '';
+  if (command) return '';
+  if (source.keyword && (raw === source.keyword || raw.startsWith(source.keyword + ' '))) return 'own';
+  return source.global && raw.length >= 2 ? 'global' : '';
+}
+
 // Results of one source for a query. A source with a keyword ("ssh") lists everything after
 // "ssh " on its own; without it, its items join the general search once two characters are typed.
 // Command sources answer only after the ">" prefix. A query source did the matching itself: its
@@ -164,25 +180,12 @@ export function sourceResult(source, item, score) {
 export function searchSource(query, source, items, answered = '') {
   const raw = typeof query === 'string' ? query.trim().slice(0, MAX_QUERY) : '';
   if (!source || !Array.isArray(items)) return [];
-  if (source.query) {
-    const typed = sourceQueryText(raw, source);
-    if (!typed || typed !== answered) return [];
+  const mode = sourceQueryMode(raw, source, answered);
+  if (!mode) return [];
+  if (mode === 'live')
     return items.slice(0, 100).map((item, index) => sourceResult(source, item, 110 - index * 0.01));
-  }
-  const command = commandQuery(raw);
-  let text;
-  let own = false;
-  if (source.commands) {
-    if (command === null) return [];
-    text = command;
-  } else {
-    if (command !== null) return [];
-    if (source.keyword && (raw === source.keyword || raw.startsWith(source.keyword + ' '))) {
-      text = raw.slice(source.keyword.length).trim();
-      own = true;
-    } else if (source.global && raw.length >= 2) text = raw;
-    else return [];
-  }
+  const own = mode === 'own';
+  const text = own ? raw.slice(source.keyword.length).trim() : mode === 'command' ? raw.slice(1).trim() : raw;
   const limit = own || source.commands ? 100 : 8;
   // Source items have already been validated. Listing without text assigns
   // descending scores in source order, so only project the retained prefix.
@@ -347,7 +350,7 @@ export function createSourceProvider(source, items, answered = '') {
   return {
     // A command source answers in the ">" mode, which only asks providers of the command category.
     id: `source-${source.id}`, category: source.commands ? 'command' : 'source',
-    matches: query => typeof query === 'string' && query.trim().length > 0,
+    matches: query => typeof query === 'string' && !!sourceQueryMode(query.trim().slice(0, MAX_QUERY), source, answered),
     search(query, signal) { return Promise.resolve(signal?.aborted ? [] : searchSource(query, source, items, answered)); },
   };
 }

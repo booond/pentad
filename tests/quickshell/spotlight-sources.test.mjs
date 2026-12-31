@@ -385,3 +385,59 @@ test('source score prunes only fields that cannot improve the maximum', () => {
   assert.throws(() => searchSource('fx photo', source, [{...exact, keywords: null}]));
   assert.equal(searchSource('fx', source, [exact])[0].score, 60, 'browse does not depend on score');
 });
+
+test('source provider precheck follows keyword, command and current live-answer routes', async () => {
+  const declare = options => parseSourceDeclaration({id: 'fixture', title: 'Fixture', keyword: 'pkg', list: ['fixture'], ...options});
+  const rows = parseSourceItems([{id: 'alpha', title: 'Alpha', actions: [{label: 'Copy', copy: 'generated'}]}], 'fixture');
+  const global = declare({global: true}), restricted = declare({global: false});
+  const live = declare({query: true}), commands = declare({commands: true});
+  const cases = [
+    [global, '', [['', false], ['a', false], ['alpha', true], ['pkg', true], ['pkg alpha', true], ['> alpha', false], ['PKG alpha', true]]],
+    [restricted, '', [['alpha', false], ['pkg', true], [' pkg  alpha ', true], ['pkg\talpha', false], ['PKG alpha', false], ['> alpha', false]]],
+    [live, 'alpha', [['pkg', false], ['pkg alpha', true], ['pkg  alpha ', true], ['pkg old', false], ['alpha', false], ['> alpha', false], ['pkg\talpha', false]]],
+    [commands, '', [['>', true], ['> alpha', true], [' \t> alpha ', true], ['pkg alpha', false], ['alpha', false], ['', false]]],
+  ];
+  for (const [source, answered, queries] of cases) {
+    const provider = createSourceProvider(source, rows, answered);
+    for (const [query, expected] of queries) {
+      assert.equal(provider.matches(query), expected, source.id + ' ' + query);
+      if (!expected) assert.deepEqual(await provider.search(query), []);
+    }
+    assert.equal(provider.matches(null), false);
+    assert.deepEqual(await provider.search('pkg alpha', {aborted: true}), []);
+  }
+  const mutable = createSourceProvider(global, rows);
+  assert.equal(mutable.matches('alpha'), true);
+  global.global = false;
+  assert.deepEqual(await mutable.search('alpha'), [], 'search rechecks routing instead of reusing a stale positive match');
+  global.global = true;
+  assert.equal((await mutable.search('alpha')).length, 1, 'direct search is independent of precheck');
+});
+
+test('dispatcher avoids scheduling sources with no route and preserves ordered results', async () => {
+  const sources = Array.from({length: 128}, (_, i) => parseSourceDeclaration({
+    id: 'plugin-' + i, title: 'Fixture ' + i, keyword: 'p' + i, list: ['fixture'],
+    commands: i % 8 === 1, query: i % 8 === 2 || i % 8 === 3, global: i % 8 === 0,
+  }));
+  let calls = 0;
+  const actual = [], eager = [];
+  for (let i = 0; i < sources.length; i++) {
+    const source = sources[i], answered = i % 8 === 2 ? 'alpha' : 'old';
+    const items = parseSourceItems([{id: 'alpha', title: 'Alpha fixture', actions: [{label: 'Copy', copy: 'generated'}]}], source.id);
+    const provider = createSourceProvider(source, items, answered);
+    const search = provider.search.bind(provider);
+    actual.push({...provider, search(query, signal) {calls++; return search(query, signal);}});
+    eager.push({...provider, matches: query => typeof query === 'string' && query.trim().length > 0});
+  }
+  const dispatcher = createSearchDispatcher(actual), baseline = createSearchDispatcher(eager);
+  for (const [query, count] of [['alpha', 16], ['p2 alpha', 17], ['p3 alpha', 16], ['p4 alpha', 17], ['p4', 17], ['> alpha', 16], ['c', 0], ['', 0]]) {
+    calls = 0;
+    assert.deepEqual(await dispatcher.query(query, true), await baseline.query(query, true), query);
+    assert.equal(calls, count, query);
+  }
+  calls = 0;
+  const pending = dispatcher.query('alpha', true);
+  dispatcher.cancel();
+  assert.deepEqual(await pending, []);
+  assert.equal(calls, 0, 'cancelled dispatch schedules no source search');
+});
