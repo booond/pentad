@@ -79,7 +79,10 @@ Item {
     }
     onCategoryChanged: { dismissReview(); openFolds = ({}); resetScroll = true; }
     onQueryChanged: { dismissReview(); openFolds = ({}); resetScroll = true; }
-    onVisibleChanged: if (!visible) dismissReview()
+    onVisibleChanged: {
+        if (visible) { now = Date.now(); modelVisit++; }
+        else dismissReview();
+    }
     onJournalChanged: { dismissReview(); pendingSession = ''; pendingToken = ''; noticeSession = ''; sessionNotice = ''; }
     function disclosed(key, initial) {
         return Object.prototype.hasOwnProperty.call(openFolds,key) ? openFolds[key] === true : !!initial;
@@ -89,19 +92,37 @@ Item {
     }
     // Keys of the folds the person opened.
     property var openFolds: ({})
-    readonly property var allRows: Feed.feedRows({
+    // Countdown/relative-time labels always use the live clock. The expensive
+    // timeline topology only changes on data, calendar day/timezone, or the
+    // clock crossing a fixed event time (including future-dated events).
+    property int modelVisit: 0
+    readonly property var modelInput: ({
         jobs: services.jobs ? services.jobs.jobs : [],
         changes: root.documents ? root.documents.changes : null,
         // With the chat turned off its threads leave the journal too; they come back with it.
-        threads: assistant && assistant.active ? assistant.threads : [],
-        now: root.now,
+        threads: assistant && assistant.active ? assistant.threads : []
+    })
+    readonly property var modelTimes: Feed.activityTimelineTimes(modelInput)
+    readonly property real modelTime: Feed.activityTimelineTime(now, modelTimes)
+    // Qt's local timezone name and current offset catch timezone/DST changes;
+    // also observe a timezone changed through the built-in Settings surface.
+    readonly property string modelZone: {
+        const instant = new Date(now);
+        return Qt.formatDateTime(instant, 'tttt') + '/' + instant.getTimezoneOffset()
+            + '/' + (services.systemSettings?.time?.timezone || '');
+    }
+    readonly property var allRows: Feed.feedRows(Object.assign({}, modelInput, {
+        now: root.modelTime,
+        zone: root.modelZone,
+        visit: root.modelVisit,
         allDates: true,
         includeSessions: true,
         text: root.t,
         tr: services.i18n
-    })
+    }))
     readonly property var timelineOptions: ({
-        filter: root.filter, category: root.category, query: root.query, now: root.now,
+        filter: root.filter, category: root.category, query: root.query, now: root.modelTime,
+        zone: root.modelZone, visit: root.modelVisit,
         text: root.t, tr: services.i18n, conversations: assistant && assistant.active ? assistant.conversations : null,
         busy: assistant && assistant.active ? assistant.busy : null
     })

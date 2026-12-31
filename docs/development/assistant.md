@@ -60,6 +60,8 @@ replay its actions or change anything recorded in the journal.
 
 ## The Activity feed
 
+The Activity model uses a calendar-day and event-order clock separate from the live relative-time/countdown clock. Ordinary one-second countdown or thirty-second display ticks do not merge and sort the retained journal again. Source, filter, timezone and visibility changes, midnight, and crossing a fixed event timestamp (including future-dated records after a clock change) still update the appropriate model. The actual held-action countdown stays live while visible.
+
 `features/sidebar/ActivityFeed.qml` draws the journal; `logic/activity-feed.mjs` merges its three sources (tool jobs from `services.jobs`, settings changes from the journal made outside a chat, and assistant threads) and folds them (`journalRows`):
 
 - three or more runs of the same tool action in a row become one line ("Compress image · 8 files"), three or more settings changes become "3 settings changed", and days before yesterday fold under a heading with their count; a click unfolds them in place;
