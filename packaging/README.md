@@ -81,7 +81,7 @@ Optional. A missing program only turns off the feature that uses it:
 | Image tools, wallpaper colors | `magick` (`imagemagick`) |
 | Audio and video, PDF, archives | `ffmpeg`, `qpdf`, `gs` (`ghostscript`), `pdftoppm` and `pdftotext` (`poppler`), `7z` (`7zip`), `zstd` |
 | Text recognition, QR scanning, phone link QR | `tesseract` with `tesseract-data-eng`, `zbarimg` (`zbar`), `qrencode` |
-| Styled QR code widget | Compatible [Pentad Tools](https://github.com/maxxxbond/pentad-tools) executable with QR protocol 1 and its native encoder |
+| Styled QR code widget, worker and sidebar barcode reading | Compatible [Pentad Tools](https://github.com/maxxxbond/pentad-tools) executable with QR and barcode protocol 1 and native encoder/decoder |
 | Subtitles, trim silence (media tool) | `whisper-ctranslate2` and, to trim, `auto-editor`; neither is in the Arch repositories, so install both with `pipx install whisper-ctranslate2 auto-editor`. The first run downloads the chosen Whisper model (`small` by default) from Hugging Face into `~/.cache/huggingface` |
 | Model provider keys in the keyring | `secret-tool` (`libsecret`) with a Secret Service such as GNOME Keyring or KWallet |
 | Translation, YAML widget, LocalSend | `trans` (`translate-shell`) or `jq`, `yq` (`go-yq`), `localsend` |
@@ -103,8 +103,7 @@ protocol 1 catalog. Preview and export pass JSON through stdin to
 `pentad-tools qr --protocol 1`. No QR payload goes into process arguments;
 themes and both image formats are owned by the standalone application.
 If the owner is absent or incompatible, the widget explains the dependency
-and offers Retry. The basic phone-link QR and existing scanning tools are
-unaffected. Packaging gate: before merging this migration, make a reviewed
+and offers Retry. The basic phone-link QR and the bar’s legacy scan action are unaffected by this migration. The resident worker and sidebar file tool discover the same owner’s read-only barcode operation; missing or incompatible Tools is unavailable, rather than silently using an old parser. Packaging gate: before merging this migration, make a reviewed
 compatible Tools artifact available to users and add the actual signed package
 dependency to every applicable package and ISO. Do not substitute an unpinned
 source checkout or download code at runtime.

@@ -8,6 +8,16 @@ if sys.argv[1:] == ["list"]:
     print(json.dumps({"protocol": 1, "qrProtocol": 1, "qrThemes": [
         {"id": "fixture", "label": "Fixture", "foreground": "000000",
          "background": "FFFFFF", "shape": "square", "frame": "none", "eye": "square"}
+    ], "operations": [{"id": "image.barcode", "minimum": 1, "maximum": 20,
+                        "readOnly": True, "missing": [], "optionFields": [{"id": "qrOnly", "kind": "boolean"}]}]}))
+elif sys.argv[1:] == ["--version"]:
+    print("0.1.0-fixture")
+elif sys.argv[1:] == ["run", "--protocol", "1"]:
+    data = json.load(sys.stdin)
+    if data.get("operation") != "image.barcode" or len(data.get("inputs", [])) != 1:
+        sys.exit(2)
+    print(json.dumps({"ok": True, "outputs": [], "truncated": False, "codes": [
+        {"type": "QR-Code", "inputIndex": 0, "bounds": None, "text": "pentad fixture"}
     ]}))
 elif sys.argv[1:] == ["qr", "--protocol", "1"]:
     data = json.load(sys.stdin)

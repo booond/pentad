@@ -66,7 +66,7 @@ worker -> host  {"type":"result","id":7,"result":{"ok":false,"reason":"timeout",
 | --- | --- | --- |
 | `file.run` | exactly a `pentad_file_tool.py` job object | that helper's success object |
 | `image.ocr` | `{ uri, language?, psm?, filterInstalled? }` | `{ text }` |
-| `image.barcode` | `{ uri }` | `{ codes: [{ type, text }] }` |
+| `image.barcode` | `{ uri }` | `{ codes: [{ type, text, bounds? }], binaryCodes? }` |
 | `pdf.text` | `{ uri }` | `{ text, truncated }` |
 | `ocr.languages` | `{ refresh? }` | `{ languages }` |
 | `text.translate` | `{ text, target, source? }` | `{ text }`, through `trans` |
@@ -103,7 +103,8 @@ A `cancel` for a queued request answers `cancelled` and releases its queue entry
 
 ## The result cache
 
-- **What is cached:** only deterministic local ops that depend on nothing but the input bytes, the options and the engine version: `image.ocr`, `image.barcode` and `pdf.text`. Never `llm.*`, translations, secret ops or anything derived from a secret.
+- **Barcode owner:** the worker and sidebar file tool discover the installed Pentad Tools barcode protocol 1 lazily. The list must declare the read-only `image.barcode` operation and its boolean `qrOnly` option. Catalog discovery is single-flight, bounded, and refreshed after five minutes or a launcher/native decoder identity change. Cache keys include the owner protocol and executable/version identity, so results from the removed XML parser cannot hit. The legacy `codes` list retains exact UTF-8 strings; optional `binaryCodes` carries explicitly labelled Base64 and is not cached. Binary bytes are not substituted for text. Bounds, when present, are half-open pixel coordinates. Private snapshots, fixed argv with JSON stdin, output limits and cancellation retain the resident fast path. Sidebar barcode batches are limited to 256 MiB in total to bound private snapshot space. Missing/incompatible Tools reports unavailable. No runtime install.
+- **What is cached:** only deterministic local ops that depend on nothing but the input bytes, the options and the engine version: `image.ocr`, `image.barcode` and `pdf.text`. Never `llm.*`, translations, secret ops, binary barcode results or anything derived from a secret.
 - **Key:** sha256 over the op, the canonical options, the input's content hash and the engine version (the first line of `tesseract --version` and similar). A changed file, option or engine is a miss; nothing needs invalidating. On a miss the worker copies the input into a private scratch directory and hashes the copy, so a cached result always matches the bytes it was computed from.
 - **Fast path:** after a full copy, the worker also records an index entry keyed by the file's real path, device, inode, size, mtime and ctime (from `fstat` on the open descriptor). The next call on the same unchanged file finds its content hash there and answers without copying or hashing: a cached `pdf.text` on a 64 MiB PDF takes about 0.2 ms instead of about 58 ms. A file whose mtime or ctime is less than 3 s old, or that changed during the copy, is never indexed, which covers coarse filesystem timestamps; any change moves ctime, so it misses. Index entries live in the same cache and share its size cap.
 - **Cancellation:** long pure-Python loops (input copy and hashing, archive checksums) call `check_cancelled()` per chunk, so a cancelled or timed-out job gives its thread back instead of running to the end.
@@ -123,7 +124,7 @@ A `cancel` for a queued request answers `cancelled` and releases its queue entry
 ## Testing
 
 - `node --test tests/quickshell/worker-protocol.test.mjs tests/quickshell/capabilities.test.mjs tests/quickshell/models.test.mjs` covers the client, the policy and the document with no process.
-- `python3 -m unittest tests.tools.test_pentad_worker tests.tools.test_pentad_worker_cache tests.tools.test_pentad_worker_llm tests.tools.test_pentad_worker_system tests.tools.test_pentad_secrets` runs the real worker over its protocol (`system.vram` reads a fake `/sys` tree and a fake `nvidia-smi`). Fake `tesseract`, `zbarimg`, `qpdf` and `secret-tool` scripts are put first on `PATH`, and a loopback `http.server` speaks the Ollama, OpenAI, Anthropic and Gemini wire formats, so nothing touches the real keyring, desktop or a model.
+- `python3 -m unittest tests.tools.test_pentad_worker tests.tools.test_pentad_worker_cache tests.tools.test_pentad_worker_llm tests.tools.test_pentad_worker_system tests.tools.test_pentad_secrets` runs the real worker over its protocol (`system.vram` reads a fake `/sys` tree and a fake `nvidia-smi`). Fake `tesseract`, `pentad-tools`, `zbarimg` (presence marker), `qpdf` and `secret-tool` scripts are put first on `PATH`, and a loopback `http.server` speaks the Ollama, OpenAI, Anthropic and Gemini wire formats, so nothing touches the real keyring, desktop or a model.
 - The `worker` fixture exercises `Worker.qml`, `Capabilities.qml` and `FileTools.qml` against the real `pentad_worker.py`, started without its model module so nothing can reach a network, with a recording fake `tesseract` and a stand-in worker that speaks a future protocol. Run it through the isolated runner, for example `node scripts/test-quickshell-headless.mjs --scenario worker --report /tmp/worker-report.json`.
 - The opt-in live check against a local Ollama is described in [models](models.md#running-the-live-tests).
 

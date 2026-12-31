@@ -272,7 +272,11 @@ export interface CapabilityMap {
   'text.translate': { input: { text: string; target: string; source?: string }; value: { text: string } };
   /** `uri` is a `file:///` URI; `language` is tesseract codes joined by `+`; `psm` is 0–13. */
   'image.ocr': { input: { uri: string; language?: string; psm?: number; filterInstalled?: boolean }; value: { text: string } };
-  'image.barcode': { input: { uri: string }; value: { codes: { type: string; text: string }[] } };
+  /** Text codes remain strings; non-UTF-8 payloads are explicit and never copied as text. */
+  'image.barcode': { input: { uri: string }; value: {
+    codes: { type: string; text: string; bounds?: [number, number, number, number] }[];
+    binaryCodes?: { type: string; encoding: 'base64'; dataBase64: string; bounds?: [number, number, number, number] }[];
+  } };
   'pdf.text': { input: { uri: string }; value: { text: string } };
 }
 export type CapabilityName = keyof CapabilityMap;

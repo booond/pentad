@@ -152,11 +152,19 @@ class FileOperationTests(unittest.TestCase):
         self.assertTrue(first.exists() and second.exists())
         self.assert_no_work_dirs()
 
-    @unittest.skipUnless(have('qrencode') and have('zbarimg'), 'qrencode and zbar are required')
+    @unittest.skipUnless(have('qrencode') and have('zbarimg') and have('pentad-tools'), 'compatible Pentad Tools, qrencode and zbar are required')
     def test_reads_qr_codes_and_reports_absent_codes(self):
         code = self.root / 'code.png'
         subprocess.run(['qrencode', '-o', str(code), 'hello pentad'], check=True)
-        self.assertEqual(self.run_op('image.barcode', [code])['text'], 'hello pentad')
+        result = self.run_op('image.barcode', [code])
+        self.assertEqual(result['text'], 'hello pentad')
+        self.assertEqual(result['codes'][0]['text'], 'hello pentad')
+        multiline = self.root / '- Київ.png'
+        subprocess.run(['qrencode', '-o', str(multiline), '--', '  line\r\nКиїв\n '], check=True)
+        result = self.run_op('image.barcode', [code, multiline])
+        self.assertEqual([item['text'] for item in result['codes']], ['hello pentad', '  line\r\nКиїв\n '])
+        self.assertEqual([item['inputIndex'] for item in result['codes']], [0, 1])
+        self.assert_no_work_dirs()
         if have('magick'):
             self.assertEqual(self.run_op('image.barcode', [self.make_image()])['summary'], 'No QR code or barcode found')
 
