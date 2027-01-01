@@ -653,6 +653,8 @@ ShellRoot {
                 // and keeps the device chevron in its top slot.
                 const volumeCell = named("control-center-edit-cell-audio-output");
                 const volumeSlider = panel.audioControls.compactOutputSlider;
+                root.check("vertical-volume-keeps-legacy-presentation", !panel.audioControls.boundedRegulatorPreview
+                    && volumeSlider.orientation === Qt.Vertical);
                 root.check("vertical-volume-fills-its-cell", volumeCell.height > 150
                     && Math.abs(volumeSlider.height - volumeCell.height) < 1,
                     JSON.stringify({ slider: volumeSlider.height, cell: volumeCell.height }));
@@ -739,26 +741,44 @@ ShellRoot {
                 Qt.callLater(function() { microphoneMuteProbe.start(); });
                 return;
             }
-            // The fill runs the whole capsule while dragged: near the top it passes under the device chevron
-            // without a step, the grip fades before the separator, and at 100 % the chevron keeps the `text` ink.
+            // The bounded rail keeps its independent device picker. On very narrow cells the existing
+            // fallback still has the old whole-capsule behaviour, tested explicitly below.
             const inputPicker = root.findNamed(panel.microphoneControls, "control-center-details-audio-input");
             const dragY = microphone.height / 2;
             const dragFrom = microphone.width * 0.3;
             const startPosition = microphone.position;
             root.pointer.mousePress(microphone, dragFrom, dragY, Qt.LeftButton, Qt.NoModifier, 0);
             root.pointer.mouseMove(microphone, dragFrom + 20, dragY, 0, Qt.LeftButton, Qt.NoModifier);
-            root.pointer.mouseMove(microphone, dragFrom + (0.95 - startPosition) * microphone.travel, dragY, 0, Qt.LeftButton, Qt.NoModifier);
-            root.check("near-full-level-passes-under-chevron-continuously", microphone.grabbing
-                && Math.abs(microphone.position - 0.95) < 0.011
-                && microphone.fillExtent > microphone.separatorAt && microphone.fillExtent < microphone.availableWidth
-                && microphone.handle.opacity === 0,
-                JSON.stringify({ position: microphone.position, fill: microphone.fillExtent, separator: microphone.separatorAt }));
-            root.pointer.mouseMove(microphone, microphone.width - 2, dragY, 0, Qt.LeftButton, Qt.NoModifier);
-            root.check("full-level-fills-capsule-under-chevron", microphone.position === 1
-                && Math.abs(microphone.fillExtent - microphone.availableWidth) < 0.5 && microphone.separatorOnFill,
-                JSON.stringify({ fill: microphone.fillExtent, width: microphone.availableWidth }));
-            root.check("full-level-chevron-keeps-text-ink", microphone.endOnFill
-                && !!inputPicker && Qt.colorEqual(inputPicker.ink, Theme.tokens.text));
+            if (microphone.regulatorActive) {
+                const rail = microphone.regulatorLayout.rail;
+                const marker = root.findNamed(microphone, "regulatorMarker");
+                const travel = microphone.regulatorLayout.travel;
+                root.pointer.mouseMove(microphone, dragFrom + (0.95 - startPosition) * travel, dragY, 0, Qt.LeftButton, Qt.NoModifier);
+                root.check("near-full-bounded-level-keeps-marker-inside-rail", microphone.grabbing
+                    && Math.abs(microphone.position - 0.95) < 0.011
+                    && microphone.regulatorFill.solid < rail.width && !!marker && marker.visible
+                    && marker.x >= rail.x && marker.x + marker.width <= rail.x + rail.width);
+                root.pointer.mouseMove(microphone, microphone.width - 2, dragY, 0, Qt.LeftButton, Qt.NoModifier);
+                root.check("full-level-fills-bounded-rail-not-device-action", microphone.position === 1
+                    && Math.abs(microphone.regulatorFill.solid - rail.width) < 0.5
+                    && !!marker && marker.visible && marker.x + marker.width <= rail.x + rail.width
+                    && !!inputPicker && inputPicker.x >= rail.x + rail.width);
+                root.check("full-bounded-level-chevron-keeps-text-ink", !!inputPicker
+                    && Qt.colorEqual(inputPicker.ink, Theme.tokens.text));
+            } else {
+                root.pointer.mouseMove(microphone, dragFrom + (0.95 - startPosition) * microphone.travel, dragY, 0, Qt.LeftButton, Qt.NoModifier);
+                root.check("near-full-level-passes-under-chevron-continuously", microphone.grabbing
+                    && Math.abs(microphone.position - 0.95) < 0.011
+                    && microphone.fillExtent > microphone.separatorAt && microphone.fillExtent < microphone.availableWidth
+                    && microphone.handle.opacity === 0,
+                    JSON.stringify({ position: microphone.position, fill: microphone.fillExtent, separator: microphone.separatorAt }));
+                root.pointer.mouseMove(microphone, microphone.width - 2, dragY, 0, Qt.LeftButton, Qt.NoModifier);
+                root.check("full-level-fills-capsule-under-chevron", microphone.position === 1
+                    && Math.abs(microphone.fillExtent - microphone.availableWidth) < 0.5 && microphone.separatorOnFill,
+                    JSON.stringify({ fill: microphone.fillExtent, width: microphone.availableWidth }));
+                root.check("full-level-chevron-keeps-text-ink", microphone.endOnFill
+                    && !!inputPicker && Qt.colorEqual(inputPicker.ink, Theme.tokens.text));
+            }
             root.pointer.mouseRelease(microphone, microphone.width - 2, dragY, Qt.LeftButton, Qt.NoModifier, 0);
             root.check("full-level-drag-keeps-device-picker-closed", panel.detailsSection === "");
             root.fakeUiServices.audio.commandFinished(panel.microphoneControls.inputVolumeRequest, { ok: true });
@@ -1348,6 +1368,12 @@ ShellRoot {
                     && Math.abs(panel.microphoneControls.width - panel.audioControls.width) < 1);
                 const grid = panel.quickSettingsGrid;
                 root.check("tailscale-has-no-tile-of-its-own", !root.findNamed(grid, "control-center-toggle-tailscale"));
+                const actualLevels = [panel.audioControls.compactOutputSlider,
+                    panel.microphoneControls.compactInputSlider, panel.brightnessControl.brightnessSlider];
+                root.check("actual-horizontal-grid-levels-enable-bounded-regulator", actualLevels.every(function(level) {
+                    return level.boundedRegulator && level.regulatorActive === level.regulatorLayout.usable;
+                }) && actualLevels.every(function(level) { return level.regulatorActive; }),
+                    JSON.stringify(actualLevels.map(function(level) { return {width:level.width, minimum:level.regulatorLayout.minWidth, active:level.regulatorActive}; })));
                 root.check("range-controls-show-confirmed-values", panel.audioControls.compactOutputSlider.valueKnown
                     && Math.abs(panel.audioControls.compactOutputSlider.confirmedValue - 0.64) < 0.01
                     && Math.abs(panel.brightnessControl.brightnessSlider.confirmedValue - 0.72) < 0.01);
