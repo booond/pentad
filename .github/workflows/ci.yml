@@ -36,6 +36,8 @@ jobs:
           python3 -m pip install fonttools numpy pycairo pyyaml
       - name: Logic tests
         run: timeout 300 node --test tests/quickshell/*.test.mjs
+      - name: Release documentation manifest contract
+        run: timeout 30 node --test tests/tooling/release-manifest.test.mjs tests/tooling/release-immutable-upload.test.mjs tests/tooling/release-asset-proof.test.mjs
       - name: Release tarball and installer rollback
         run: timeout 120 node --test tests/tooling/package-release.test.mjs
       - name: Build runtime rollback
