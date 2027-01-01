@@ -6,6 +6,8 @@ export type WidgetZone = 'left-menu' | 'left' | 'center' | 'right' | 'right-menu
 export type CardSize = 'S' | 'M' | 'L' | 'XL' | 'XXL';
 export type WidgetSize = 'icon' | 'row' | 'tile' | 'label' | 'full' | CardSize;
 export type SettingValue = string | number | boolean;
+/** Optional additive QML control presentation on hosts that ship PentadIconAction; not a manifest field. */
+export type IconActionPresentation = 'quiet' | 'circle' | 'grouped';
 export type State<T> =
   | { readonly kind: 'starting' }
   | { readonly kind: 'ready'; readonly value: T }
