@@ -447,7 +447,7 @@ FocusScope {
     }
     PentadScrollView {
         id: scroller
-        x: 6; y: filters.y + filters.height + 8; width: root.width - 12
+        x: Metrics.space2; y: filters.y + filters.height + 8; width: root.width - 2 * Metrics.space2
         height: Math.max(0, bottomBar.y - y - 4)
         opacity: root.dropInvited ? 0.22 : 1
         Behavior on opacity { NumberAnimation { duration: Motion.state } }
@@ -456,6 +456,7 @@ FocusScope {
             objectName: 'stash-list'
             clip: true
             model: root.items
+            spacing: Metrics.space1
             boundsBehavior: Flickable.StopAtBounds
             cacheBuffer: 240
             onContentYChanged: if (!root.rebuilding) root.stash.contentY = contentY
@@ -463,7 +464,9 @@ FocusScope {
                 id: slot
                 required property var modelData
                 required property int index
-                width: ListView.view.width
+                // Only list rows use the shared fixed scrollbar lane; photo strips remain a separate family.
+                x: modelData.kind !== 'header' && modelData.kind !== 'strip' && list.LayoutMirroring.enabled ? 10 : 0
+                width: Math.max(0, ListView.view.width - (modelData.kind !== 'header' && modelData.kind !== 'strip' ? 10 : 0))
                 sourceComponent: modelData.kind === 'header' ? headerItem : modelData.kind === 'strip' ? stripItem : rowItem
                 Component {
                     id: headerItem
@@ -480,7 +483,7 @@ FocusScope {
                 Component {
                     id: stripItem
                     Item {
-                        height: strip.implicitHeight + 4
+                        height: strip.implicitHeight
                         StashPhotoStrip {
                             id: strip
                             objectName: 'stash-photo-strip-' + slot.modelData.sectionId

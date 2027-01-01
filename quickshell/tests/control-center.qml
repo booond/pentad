@@ -957,6 +957,9 @@ ShellRoot {
             }
             root.check("wifi-and-bottom-utilities-share-label-and-icon-columns",
                 matchesColumn(labels, false) && matchesColumn(glyphs, true));
+            root.check("wifi-grid-height-and-state-independent-label-width",
+                !!connected && !!guest && !!spare && [connected, guest, spare].every(item => item.height === 44)
+                && labels.slice(0, 3).every(item => !!item && Math.abs(item.width - labels[0].width) < 0.5));
             const opened = root.clickButton(network, "Pentad Guest");
             const field = root.findNamed(network, "wifi-password");
             root.check("secured-row-opens-one-panel-password", opened && !!field && field.visible);

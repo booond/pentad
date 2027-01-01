@@ -455,6 +455,12 @@ ShellRoot {
                 return root.finish();
             }
             root.check('palette-keeps-target-during-drag', panel.opened && !sidebar.toolState.selectedTool);
+            const gridRow = root.findNamed(panel.contentItem, 'sidebar-tool-palette-row-pentad.images');
+            const title = root.findNamed(gridRow, 'tool-row-text');
+            const lead = root.findNamed(gridRow, 'tool-row-lead');
+            root.check('palette-shares-compact-row-grid', !!title && !!lead && title.x === 48
+                && lead.x + lead.width / 2 === 24 && gridRow.height >= 44);
+
             // An empty draft receives the file straight away; other cases above cover append and replace.
             sidebar.toolState.setDraft('pentad.images', {});
             const event = root.offer('text/uri-list', root.fixture('photo.png'));

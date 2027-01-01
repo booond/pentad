@@ -92,3 +92,6 @@ StudioCard 1.0 StudioCard.qml
 PentadIconAction 1.0 PentadIconAction.qml
 PentadIconActionGroup 1.0 PentadIconActionGroup.qml
 PentadCountBadge 1.0 PentadCountBadge.qml
+
+PentadRowGeometry 1.0 PentadRowGeometry.qml
+PentadRowText 1.0 PentadRowText.qml
