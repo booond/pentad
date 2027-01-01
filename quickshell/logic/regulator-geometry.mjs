@@ -7,7 +7,7 @@ export const regulatorMetrics = Object.freeze({
   height: 48, action: 48, railInset: 7, markerInset: 3, minRail: 80,
   valueMin: 48, valueLeadingPadding: 4, valueTrailingPadding: 10, valueSize: 13, valueWeight: 450,
   markerWidth: 2.5, markerHeight: 16, focusWidth: 4, focusHeight: 18,
-  tickWidth: 1, tickHeight: 6, focusCueWidth: 14, focusCueHeight: 3, focusCueBottom: 2,
+  tickWidth: 1, tickHeight: 6, tickOpacity: 0.6, focusCueWidth: 14, focusCueHeight: 3, focusCueBottom: 2,
 });
 export function regulatorLayout({width, height=48, leading=48, trailing=48, valueInkWidth=0, rtl=false}) {
   const w=nonnegative(width),h=nonnegative(height);

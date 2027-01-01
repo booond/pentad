@@ -295,6 +295,16 @@
       "status": "existing"
     },
     {
+      "name": "PentadRowGeometry",
+      "layer": "internal-primitive",
+      "status": "existing"
+    },
+    {
+      "name": "PentadRowText",
+      "layer": "internal-primitive",
+      "status": "existing"
+    },
+    {
       "name": "PentadScrollView",
       "layer": "semantic-control",
       "status": "existing"

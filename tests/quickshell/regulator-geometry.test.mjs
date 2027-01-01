@@ -103,3 +103,10 @@ test('actual opt-in wiring preserves real device actions, state ownership and le
     assert.match(b,/from: 0\.01/);assert.match(b,/wheelStepSize: 0\.05/);
     assert.match(b,/onMoved: function\(next\) \{ root\.requestBrightness\(next\) \}/);
 });
+
+// Tokenizing the approved quarter-mark ink preserves the exact reviewed ratio.
+test('regulator tick uses a named semantic metric with unchanged opacity',()=>{
+    const source=readFileSync(new URL('../../quickshell/components/PentadScrubber.qml',import.meta.url),'utf8');
+    assert.equal(regulatorMetrics.tickOpacity,0.6);
+    assert.match(source,/Qt\.alpha\(Theme\.tokens\.textMuted, face\.m\.tickOpacity\)/);
+});

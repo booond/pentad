@@ -473,7 +473,7 @@ Control {
                 width: face.m.tickWidth
                 height: face.m.tickHeight
                 radius: width / 2
-                color: Qt.alpha(Theme.tokens.textMuted, 0.6)
+                color: Qt.alpha(Theme.tokens.textMuted, face.m.tickOpacity)
             }
         }
         Text {
