@@ -384,25 +384,24 @@ FocusScope {
             anchors.verticalCenter: parent.verticalCenter
             spacing: Metrics.space2
             PentadText { id: title; text: root.services.text('Stash'); role: 'section'; font.weight: Font.DemiBold; wrapMode: Text.NoWrap }
-            PentadText {
-                anchors.baseline: title.baseline
-                text: root.shelf.entries.length || ''
-                role: 'caption'; color: Theme.tokens.textMuted; wrapMode: Text.NoWrap
+            PentadCountBadge {
+                anchors.verticalCenter: parent.verticalCenter
+                count: root.shelf.entries.length
             }
         }
         Row {
             anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
             spacing: Metrics.space1
-            PentadButton {
+            PentadIconAction {
                 objectName: 'stash-detach'
-                width: 28; controlHeight: 28; iconSize: Metrics.panelIcon; focusPolicy: Qt.TabFocus
+                presentation: "circle"; focusPolicy: Qt.TabFocus
                 iconSource: Qt.resolvedUrl('../../assets/icons/material/stash/' + (root.stash.mode === 'overlay' ? 'open-in-new' : 'close-fullscreen') + '-symbolic.svg')
                 accessibleName: root.stash.mode === 'overlay' ? root.services.text('Open in a window') : root.services.text('Show as overlay')
                 onClicked: root.detachRequested()
             }
-            PentadButton {
+            PentadIconAction {
                 objectName: 'stash-close'
-                width: 28; controlHeight: 28; iconSize: Metrics.panelIcon; focusPolicy: Qt.TabFocus
+                presentation: "circle"; focusPolicy: Qt.TabFocus
                 iconSource: Qt.resolvedUrl('../../assets/icons/material/media/close-symbolic.svg')
                 accessibleName: root.services.text('Close')
                 onClicked: root.closeRequested()
@@ -432,30 +431,17 @@ FocusScope {
         Repeater {
             model: [{ id: 'all', label: 'All' }, { id: 'file', label: 'Files' }, { id: 'photo', label: 'Photos' },
                 { id: 'link', label: 'Links' }, { id: 'text', label: 'Text' }]
-            delegate: AbstractButton {
+            delegate: PentadFilterChip {
                 id: chip
                 required property var modelData
-                readonly property bool current: root.stash.filter === modelData.id
-                readonly property int count: root.counts[modelData.id] || 0
                 objectName: 'stash-filter-' + modelData.id
-                height: 28
-                leftPadding: root.inSidebar ? Metrics.space2 : Metrics.space3; rightPadding: leftPadding
+                width: Math.min(implicitWidth, filters.width)
                 focusPolicy: Qt.TabFocus
                 text: root.services.text(modelData.label)
-                Accessible.name: text + ' ' + count
-                Accessible.checked: current
-                onClicked: root.stash.filter = modelData.id
-                contentItem: Row {
-                    spacing: Metrics.space1
-                    PentadText { anchors.verticalCenter: parent.verticalCenter; text: chip.text; wrapMode: Text.NoWrap; color: chip.current ? Theme.tokens.text : Theme.tokens.textMuted }
-                    PentadText { anchors.verticalCenter: parent.verticalCenter; visible: chip.count > 0; text: chip.count; role: 'caption'; wrapMode: Text.NoWrap; color: Theme.tokens.textMuted }
-                }
-                background: ContinuousSurface {
-                    extent: height / 2
-                    fill: chip.current ? Theme.tokens.surfaceOverlay : chip.hovered ? Qt.alpha(Theme.tokens.surfaceOverlay, 0.6) : Theme.tokens.surfaceRaised
-                    edge: chip.visualFocus ? Theme.tokens.accent : 'transparent'
-                    edgeWidth: Metrics.focusRing
-                }
+                selected: root.stash.filter === modelData.id
+                count: root.counts[modelData.id] || 0
+                showZeroCount: false
+                onActivated: root.stash.filter = modelData.id
             }
         }
     }

@@ -108,18 +108,13 @@ PentadPopup {
                 color: Theme.tokens.textStrong
                 font.weight: Font.DemiBold
             }
-            PentadButton {
+            PentadIconAction {
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                 objectName: 'sidebar-tool-palette-close'
-                width: Metrics.controlSmall
-                controlHeight: Metrics.controlSmall
-                restFill: 'transparent'
+                presentation: "quiet"
                 iconSource: Qt.resolvedUrl('../../assets/icons/material/media/close-symbolic.svg')
-                iconSize: Metrics.panelIcon
                 accessibleName: root.t('Close')
                 onClicked: root.dismiss(true)
-                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) root.dismiss(true); }
-                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) root.dismiss(true); }
             }
         }
         PentadTextField {

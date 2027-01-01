@@ -26,7 +26,7 @@ FocusScope {
     Accessible.name: accessibleName
     Accessible.role: Accessible.List
 
-    component ChoiceChip: PentadChip {
+    component ChoiceChip: PentadSelectionChip {
         id: chip
         Accessible.onPressAction: if (enabled) toggled()
         HoverHandler { enabled: chip.enabled; cursorShape: Qt.PointingHandCursor }
