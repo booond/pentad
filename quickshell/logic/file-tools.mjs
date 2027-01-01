@@ -1,6 +1,8 @@
 import { english } from './i18n.mjs';
 import { geometryProblem, outputSize } from './image-geometry.mjs';
-import { mimeMatches } from './tool-catalog.mjs';
+import { mimeMatches, toolEntries, compatibleTools, parseUriList } from './tool-catalog.mjs';
+import { utf8Length } from './worker-protocol.mjs';
+import { TOOL_TEXT_LIMIT, completeArchivedText, wellFormedText } from './result-text.mjs';
 
 // Declarative actions for the sidebar file tools. Each action names an operation of
 // tools/pentad_file_tool.py, which validates everything again before running a CLI.
@@ -150,9 +152,23 @@ export function validate(action, items, options) {
   if (problem) return { ok: false, reason: problem };
   for (const option of action.options || []) {
     const value = String(options?.[option.id] ?? '');
-    if (option.required && !value.trim()) return { ok: false, reason: `Enter ${option.label.toLowerCase()}` };
+    if (option.required && !(option.type === 'password' ? value.length : value.trim())) return { ok: false, reason: `Enter ${option.label.toLowerCase()}` };
     if (option.pattern && !option.pattern.test(value)) return { ok: false, reason: `Check ${option.label.toLowerCase()}` };
-    if (option.type === 'password' && /[\r\n]/.test(value)) return { ok: false, reason: 'The password cannot contain line breaks' };
+    if (option.type === 'password') {
+      if (/[\r\n\0]/.test(value)) return { ok: false, reason: 'The password cannot contain line breaks or NUL' };
+      const characters = Array.from(value);
+      if (characters.length > 512 || characters.some(ch => ch.length === 1 && ch.charCodeAt(0) >= 0xd800 && ch.charCodeAt(0) <= 0xdfff))
+        return { ok: false, reason: 'The password must contain valid Unicode and at most 512 characters' };
+      if (action.id === 'pdf.lock' && utf8Length(value) > 127)
+        return { ok: false, reason: 'A new PDF password is limited to 127 UTF-8 bytes' };
+    }
+    if (action.id === 'checksum' && option.id === 'expected' && value.trim()) {
+      const digest = value.replace(/\s+/g, '');
+      const lengths = { sha256: 64, sha1: 40, md5: 32, sha512: 128, blake2b: 128 };
+      const length = lengths[String(options?.algorithm || 'sha256')];
+      if (!/^[0-9a-f]+$/i.test(digest) || digest.length !== length)
+        return { ok: false, reason: 'Enter the complete expected checksum for the selected algorithm' };
+    }
   }
   return { ok: true };
 }
@@ -161,7 +177,7 @@ export function requestFor(action, items, options) {
   const values = {};
   for (const option of action.options || []) {
     const value = options?.[option.id];
-    if (value === undefined || value === null || String(value).trim() === '' || !optionShown(option, options)) continue;
+    if (value === undefined || value === null || (option.type === 'password' ? String(value) === '' : String(value).trim() === '') || !optionShown(option, options)) continue;
     values[option.id] = option.type === 'password' ? String(value) : String(value).trim();
   }
   return { operation: action.id, inputs: items.map(item => item.uri), options: values, timeoutMs: action.timeoutMs || 5 * MINUTE };
@@ -287,6 +303,82 @@ export function outputItems(result) {
   return ((result && result.outputs) || []).filter(item => item.kind === 'file')
     .map(item => ({ kind: 'file', uri: item.uri, name: item.name, mimeType: item.mimeType, sizeBytes: item.sizeBytes,
       compatibleTypes: [item.mimeType, LOCAL_FILE] }));
+}
+
+// Named result handoffs contain either actual local file references or inline
+// text. Rebuild only the narrow input fields and derive compatible destinations
+// from the current catalog (not the displayed row or a caller's target list).
+export function prepareResultHandoff(catalog, input) {
+  const empty = {items:[], targets:[]};
+  if (!Array.isArray(input) || !input.length || input.length > 100) return empty;
+  const files = input.every(item => item?.kind === 'file' && item.value === undefined);
+  const items = [];
+  for (const item of input) {
+    if (files) {
+      if (typeof item.uri !== 'string' || item.uri.length > 4096 || /[\r\n\0]/.test(item.uri)
+          || /[?#]/.test(item.uri) || typeof item.mimeType !== 'string'
+          || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(item.mimeType)) return empty;
+      try { if (decodeURIComponent(item.uri).includes('\0')) return empty; } catch (error) { return empty; }
+      const parsed = parseUriList(item.uri);
+      if (!parsed.ok || parsed.items.length !== 1 || parsed.items[0].kind !== 'file' || parsed.items[0].uri !== item.uri) return empty;
+      items.push({kind:'file',uri:item.uri,name:fileName(item.uri),mimeType:item.mimeType,
+        sizeBytes:Number.isFinite(item.sizeBytes) ? item.sizeBytes : -1,
+        compatibleTypes:[item.mimeType,LOCAL_FILE]});
+    } else {
+      if (!item || !['text','json','url','color'].includes(item.kind) || item.uri !== undefined
+          || typeof item.value !== 'string' || !item.value.length || item.value.length > TOOL_TEXT_LIMIT || !wellFormedText(item.value)
+          || typeof item.mimeType !== 'string' || !/^(?:text\/[a-z0-9.+-]+|application\/(?:json|yaml))$/i.test(item.mimeType)) return empty;
+      items.push({kind:item.kind,mimeType:item.mimeType,value:item.value,
+        compatibleTypes:item.mimeType === 'text/plain' ? ['text/plain'] : [item.mimeType,'text/plain']});
+    }
+  }
+  const entries = toolEntries(catalog);
+  const unique = entries.filter(entry => entry.builtin === true && entries.filter(other => other.manifest.id === entry.manifest.id).length === 1
+    && (entry.manifest.tool.execution === 'local'
+      // The existing built-in Chat and Translate acceptInput methods only stage
+      // text; sending or translating requires another explicit user action.
+      || (!files && (entry.manifest.id === 'pentad.chat' && entry.manifest.tool.execution === 'ai'
+        || entry.manifest.id === 'pentad.translate' && entry.manifest.tool.execution === 'network'))));
+  const targets = compatibleTools(unique, items).filter(entry => files
+    ? fileToolIds.includes(entry.manifest.id) && mergeFiles([],items,entry.manifest.tool.accepts).ok
+        && !(entry.manifest.id === 'pentad.image-text' && items.some(item => item.mimeType === 'image/svg+xml'))
+    : !fileToolIds.includes(entry.manifest.id)).map(entry => entry.manifest.id);
+  return targets.length ? {items,targets} : empty;
+}
+
+// Finished Activity results already represent published outputs. No extra
+// file copy or hidden export; the selected operation validates its inputs.
+export function jobHandoffItems(job) {
+  if (job?.state !== 'done') return [];
+  const files = outputItems(job);
+  if (files.length) return files;
+  return completeArchivedText(job) && job.text.length
+    ? [{kind:'text',mimeType:'text/plain',value:job.text,compatibleTypes:['text/plain']}] : [];
+}
+
+// A QR preview is inline SVG, not a local file. Only a successful explicit
+// export can become a file handoff. Keep the destinations local and built-in.
+export function qrExportTargets(catalog, format) {
+  const mimeType = format === 'PNG' ? 'image/png' : format === 'SVG' ? 'image/svg+xml' : '';
+  if (!mimeType) return [];
+  const entries = toolEntries(catalog);
+  const local = entries.filter(entry => entry.builtin === true && entry.manifest.tool.execution === 'local'
+    && fileToolIds.includes(entry.manifest.id) && entries.filter(other => other.manifest.id === entry.manifest.id).length === 1
+    // OCR/QR scanning's file chooser does not accept SVG. PNG does.
+    && !(format === 'SVG' && entry.manifest.id === 'pentad.image-text'));
+  return compatibleTools(local, [{kind:'file', mimeType, compatibleTypes:[mimeType, LOCAL_FILE]}])
+    .map(entry => entry.manifest.id);
+}
+
+export function qrExportFile(uri, format, reply) {
+  const mimeType = format === 'PNG' ? 'image/png' : format === 'SVG' ? 'image/svg+xml' : '';
+  const item = reply?.items?.[0];
+  if (!mimeType || typeof uri !== 'string' || !uri.startsWith('file:///') || reply?.ok !== true
+      || reply.items?.length !== 1 || item?.kind !== 'file' || item.uri !== uri
+      || item.mimeType !== mimeType || !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes <= 0
+      || item.value !== undefined) return null;
+  return {kind:'file',uri,mimeType,name:item.name || fileName(uri),sizeBytes:item.sizeBytes,
+    compatibleTypes:[mimeType,LOCAL_FILE]};
 }
 
 // --- Drop-time quick actions -------------------------------------------------

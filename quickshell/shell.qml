@@ -47,6 +47,12 @@ ShellRoot {
         }
     }
     Loader {
+        active: root.services.desktop.qrResults !== null
+        sourceComponent: Component {
+            QrResultsWindow { services: root.services }
+        }
+    }
+    Loader {
         active: root.services.settings.welcomeOpen
         sourceComponent: Component {
             WelcomeWindow { services: root.services }

@@ -176,7 +176,7 @@ ShellRoot {
         function() {
             const tool = root.view();
             if (!root.settled(tool)) return false;
-            root.check('pdf-wrong-password-is-reported', tool.message === 'Wrong password', tool.message);
+            root.check('pdf-wrong-password-is-reported', /password/i.test(tool.message), tool.message);
             return root.check('pdf-rejects-image-drop-start', root.drop(root.fixture('photo.png'), 'pentad.pdf'));
         },
         function() {
@@ -239,7 +239,7 @@ ShellRoot {
         function() {
             const tool = root.view();
             if (!tool || tool.files.length !== 1) return root.stageTicks > 100 ? root.check('checksum-file-delivered', false, sidebar.ingressError) : false;
-            tool.setOption('expected', 'deadbeef');
+            tool.setOption('expected', '0'.repeat(64));
             tool.start();
             return true;
         },

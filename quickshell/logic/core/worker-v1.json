@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "repository": "maxxxbond/pentad-core",
+  "sourceCommit": "d498030e6198a4a92f5c7e70c82656e0c3c9598b",
+  "sourcePath": "src/worker-v1.mjs",
+  "review": "https://github.com/maxxxbond/pentad-core/pull/2",
+  "license": "GPL-3.0-only",
+  "sha256": "57a97ecbbb976485251339bedf757c6ecfed8b99553639a481a2d88694b96bf2"
+}

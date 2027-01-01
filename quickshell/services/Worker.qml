@@ -69,6 +69,12 @@ QtObject {
     function accepts(op) {
         return !preview && client.accepts(op);
     }
+    // Short, opportunistic reads must not start a worker or sit behind a slow
+    // file/model job. The op must have been announced by the live process.
+    function acceptsInteractive(op) {
+        return !preview && client.state === 'ready' && !client.retiring
+            && client.busyCount === 0 && client.accepts(op);
+    }
     // Leaves crash-loop or unavailable so the next request tries a fresh process.
     function retry() {
         client.reset();
