@@ -1,0 +1,181 @@
+# Temporary owner-authorized restyling baseline. Test-only fork branch, never release.
+name: Restyle native baseline (temporary)
+
+on:
+  push:
+    branches: [restyle-ci/native-baseline-6a1dd3c]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restyle-native-baseline-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  baseline:
+    if: github.repository == 'booond/pentad' && github.ref == 'refs/heads/restyle-ci/native-baseline-6a1dd3c'
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 60
+    env:
+      PENTAD_BASE: 958d91aaa1a8e27e672f49cb82dd40a38d62896a
+      PENTAD_BASE_TREE: 503aef54352a790e04ec7b0d6a3d51dff2e2e394
+      EVIDENCE: ${{ runner.temp }}/pentad-restyle-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - run: pacman -Syu --noconfirm --needed git python dbus kwin mesa
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7, verified tag
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7, verified tag
+        with:
+          node-version: 24
+      - name: Verify the exact baseline and test-only scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$PWD"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$PENTAD_BASE"
+          test "$(git rev-parse "$PENTAD_BASE^{tree}")" = "$PENTAD_BASE_TREE"
+          expected_paths=$(printf 'A\t.github/workflows/restyle-native-baseline.yml\nA\tquickshell/tests/restyle-baseline.qml\nM\tscripts/test-quickshell.mjs\nA\tscripts/test-restyle-baseline.mjs\n')
+          test "$(git diff --name-status --no-renames "$PENTAD_BASE" HEAD)" = "$expected_paths" || {
+            git diff --name-status --no-renames "$PENTAD_BASE" HEAD >&2; exit 1;
+          }
+          test ! -e "$EVIDENCE"
+          install -d -m 755 "$EVIDENCE"
+          {
+            git log -2 --first-parent --format='%H %T %s'
+            git diff --stat "$PENTAD_BASE" HEAD
+            git diff --name-status "$PENTAD_BASE" HEAD
+          } > "$EVIDENCE/source-provenance.txt"
+      - name: Install the signed Pentad Quickshell build for Arch's Qt
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$PWD"
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          chmod 755 "$scratch"
+          installer="$scratch/install.sh"
+          git show "$PENTAD_BASE":packaging/pacman/install.sh > "$installer"
+          expected=$(sed -n 's/^  fingerprint=//p' "$installer")
+          # The published site can still hold the previous public key between a
+          # key-rotation commit and the next release. Never trust that retired key
+          # or skip signatures; build a disposable signed repository from this
+          # exact CI checkout instead. The usual path still tests published packages.
+          export GNUPGHOME="$scratch/verify"
+          install -d -m 700 "$GNUPGHOME"
+          published=
+          if curl -fsSL https://maxxxbond.github.io/pentad/pentad.asc -o "$scratch/published.asc"; then
+            published=$(gpg --batch --with-colons --show-keys "$scratch/published.asc" |
+              awk -F: '$1=="pub"{p=1;next} $1=="fpr"&&p{print $10;p=0}') || published=
+          fi
+          unset GNUPGHOME
+          [[ "$expected" =~ ^[0-9A-F]{40}$ ]]
+          if [ "$published" = "$expected" ]; then
+            sh "$installer" --yes
+          else
+            echo "Published key differs or is unavailable; building a temporary repository signed by a disposable CI key."
+            version=$(node -p 'require("./package.json").version')
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            install -d -m 755 "$scratch/source"
+            install -d -m 777 "$scratch/srcdest"
+            git archive "$PENTAD_BASE" | tar -x -C "$scratch/source"
+            git archive --prefix="pentad-$version/" -o "$scratch/srcdest/pentad-$version.tar.gz" "$PENTAD_BASE"
+            chmod 644 "$scratch/srcdest/pentad-$version.tar.gz"
+            export GNUPGHOME="$scratch/sign"
+            install -d -m 700 "$GNUPGHOME"
+            gpg --batch --passphrase '' --quick-gen-key 'Pentad startup CI <startup@invalid>' ed25519 sign never
+            gpg --batch --armor --export > "$scratch/source/packaging/pacman/pentad.asc"
+            export PACMAN_GPG_PRIVATE_KEY=$(gpg --batch --armor --export-secret-keys)
+            unset GNUPGHOME
+            SRCDEST="$scratch/srcdest" PACMAN_REPO_URL=file:///nonexistent \
+              "$scratch/source/packaging/pacman/build-repo.sh" "$version" "$scratch/source/packaging/aur/pentad/PKGBUILD" "$scratch/site"
+            unset PACMAN_GPG_PRIVATE_KEY
+            GNUPGHOME="$scratch/sign" gpgconf --kill all || true
+            rm -rf "$scratch/sign"
+            fingerprint=$(GNUPGHOME="$scratch/verify" gpg --batch --with-colons --show-keys "$scratch/site/pentad.asc" |
+              awk -F: '$1=="pub"{p=1;next} $1=="fpr"&&p{print $10;p=0}')
+            [[ "$fingerprint" =~ ^[0-9A-F]{40}$ && "$fingerprint" != "$expected" ]]
+            sed -i -e "s|^  repository=.*|  repository=file://$scratch/site|" -e "s|^  fingerprint=.*|  fingerprint=$fingerprint|" "$scratch/site/install.sh"
+            sh "$scratch/site/install.sh" --yes
+          fi
+          pacman -Q pentad-quickshell qt6-base qt6-declarative kwin mesa python
+          node --version
+      - name: Record renderer and runtime provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 755 /usr/local/share/fonts/pentad-ci
+          install -m 644 quickshell/assets/fonts/Geist-Variable.ttf /usr/local/share/fonts/pentad-ci/
+          install -m 644 quickshell/assets/fonts/Geist-Italic-Variable.ttf /usr/local/share/fonts/pentad-ci/
+          fc-cache -f /usr/local/share/fonts/pentad-ci
+          {
+            uname -a
+            cat /etc/os-release
+            pacman -Q pentad pentad-quickshell qt6-base qt6-declarative kwin mesa python
+            node --version
+            sha256sum "$(command -v qs)" "$(command -v kwin_wayland)" quickshell/assets/fonts/*.ttf
+            fc-match -f '%{family} %{style}\n' Geist
+            fc-match -f '%{family} %{style}\n' 'Material Symbols Rounded'
+            printf 'virtual KWin, software rendering; physical GPU/thermal/display evidence not claimed\n'
+          } > "$EVIDENCE/runtime-provenance.txt"
+      - name: Capture actual Classic baseline with native fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          chmod 755 "$scratch"
+          install -d -m 755 "$scratch/base" "$scratch/fixture" "$scratch/bin"
+          git archive "$PENTAD_BASE" | tar -x -C "$scratch/base"
+          git archive HEAD | tar -x -C "$scratch/fixture"
+          install -m 755 "$(command -v kwin_wayland)" "$scratch/bin/kwin_wayland"
+          install -d -m 755 -o nobody "$EVIDENCE/native" "$EVIDENCE/startup"
+          install -d -m 700 -o nobody "$scratch/runner-home"
+          # Run only on a private compositor, empty home, no live session or system bus.
+          unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS HYPRLAND_INSTANCE_SIGNATURE
+          runner=(runuser -u nobody -- env -i "PATH=$scratch/bin:$PATH" "HOME=$scratch/runner-home" LANG=C.UTF-8 DBUS_SYSTEM_BUS_ADDRESS=unix:path=/dev/null "PENTAD_RESTYLE_SOURCE_COMMIT=$PENTAD_BASE" "PENTAD_RESTYLE_SOURCE_TREE=$PENTAD_BASE_TREE")
+          set +e
+          # A/A startup first; never launch another compositor after a timed-out fixture suite.
+          cd "$scratch/base"
+          timeout -k 10 300 "${runner[@]}" node scripts/test-quickshell-headless.mjs --startup "$scratch/base" 2>&1 | tee "$EVIDENCE/startup/aa.log"
+          startup_status=("${PIPESTATUS[@]}")
+          # A startup timeout is an infrastructure blocker, not a reason to run another compositor.
+          if [ "${startup_status[0]}" -eq 124 ] || [ "${startup_status[0]}" -eq 137 ]; then
+            printf 'startup_timeout=%s\n' "${startup_status[0]}" | tee "$EVIDENCE/results.txt"
+            exit 1
+          fi
+          cd "$scratch/fixture"
+          timeout -k 15 1500 "${runner[@]}" node scripts/test-restyle-baseline.mjs --output "$EVIDENCE/native" 2>&1 | tee "$EVIDENCE/native.log"
+          visual_status=("${PIPESTATUS[@]}")
+          set -e
+          printf 'native_exit=%s\nnative_log_exit=%s\nstartup_aa_exit=%s\nstartup_log_exit=%s\n' "${visual_status[@]}" "${startup_status[@]}" | tee "$EVIDENCE/results.txt"
+          test "${#visual_status[@]}" -eq 2
+          test "${#startup_status[@]}" -eq 2
+          test "${visual_status[0]}" -eq 0
+          test "${visual_status[1]}" -eq 0
+          test "${startup_status[0]}" -eq 0
+          test "${startup_status[1]}" -eq 0
+      - name: Hash and retain baseline evidence
+        id: hash
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$EVIDENCE"
+          test ! -L "$EVIDENCE"
+          cd "$EVIDENCE"
+          test -z "$(find . ! -type f ! -type d -print -quit)" || { echo "Nonregular evidence entry rejected" >&2; exit 1; }
+          test -f source-provenance.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - name: Upload raw evidence (no release assets)
+        if: always() && steps.hash.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, verified tag
+        with:
+          name: pentad-classic-native-baseline-${{ github.sha }}
+          path: ${{ runner.temp }}/pentad-restyle-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 7

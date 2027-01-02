@@ -9,7 +9,7 @@ import { meetsFloor, parseVersion } from './check-quickshell.mjs';
 import { undefinedQmlAssignment } from './qml-runtime-diagnostics.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const known = new Set(['shell-entrypoint', 'lock-entrypoint','runtime', 'icon-tint', 'ring-placement', 'output-lifecycle', 'component-naming', 'design-system', 'filter-chip', 'control-templates', 'tool-context', 'bar-tools-ui', 'application-mixer', 'plugin-host', 'config-store', 'modes', 'organizer', 'bar', 'tray-context-menu', 'menu-pointer-native', 'bar-visual', 'workspace-capsule', 'telemetry-live', 'telemetry-motion', 'media', 'artwork', 'popups', 'menu-motion', 'control-center', 'notification-popup', 'system-controls', 'sidebar', 'sidebar-tools', 'sidebar-file-tools', 'clock-timer', 'shelf', 'shelf-files', 'stash-window', 'sidebar-stash', 'drag-and-drop', 'window-navigation', 'navigation-adapter', 'window-navigation-visual', 'spotlight', 'spotlight-service', 'screenshot-editor', 'replay-copy', 'spotlight-emoji-grid', 'settings-primitives', 'settings-field', 'settings-window', 'catalog', 'level-overlay', 'wallpaper', 'lock-screen', 'showcase', 'spotlight-host', 'spotlight-lifecycle', 'menu-prebuild', 'cheatsheet', 'submap-hint', 'overnight', 'file-drop', 'spring-dropdown', 'combo-motion', 'scrubber', 'regulator-b11', 'audio-popup', 'hold-button', 'wheel-picker', 'worker', 'capability-dispatch-race', 'chat-models', 'settings-models', 'settings-input', 'layout-edit']);
+  const known = new Set(['shell-entrypoint', 'lock-entrypoint','runtime', 'icon-tint', 'ring-placement', 'output-lifecycle', 'component-naming', 'design-system', 'filter-chip', 'control-templates', 'tool-context', 'bar-tools-ui', 'application-mixer', 'plugin-host', 'config-store', 'modes', 'organizer', 'bar', 'tray-context-menu', 'menu-pointer-native', 'bar-visual', 'workspace-capsule', 'telemetry-live', 'telemetry-motion', 'media', 'artwork', 'popups', 'menu-motion', 'control-center', 'notification-popup', 'system-controls', 'sidebar', 'sidebar-tools', 'sidebar-file-tools', 'clock-timer', 'shelf', 'shelf-files', 'stash-window', 'sidebar-stash', 'drag-and-drop', 'window-navigation', 'navigation-adapter', 'window-navigation-visual', 'spotlight', 'spotlight-service', 'screenshot-editor', 'replay-copy', 'spotlight-emoji-grid', 'settings-primitives', 'settings-field', 'settings-window', 'catalog', 'level-overlay', 'wallpaper', 'lock-screen', 'showcase', 'spotlight-host', 'spotlight-lifecycle', 'menu-prebuild', 'cheatsheet', 'submap-hint', 'overnight', 'file-drop', 'spring-dropdown', 'combo-motion', 'scrubber', 'regulator-b11', 'audio-popup', 'hold-button', 'wheel-picker', 'worker', 'capability-dispatch-race', 'chat-models', 'settings-models', 'settings-input', 'layout-edit', 'restyle-baseline']);
 
 // A minimal RGB PNG so fixtures need no image tools. pixel(x, y) -> [r, g, b].
 export async function writeFixturePng(file, width, height, pixel) {
@@ -51,6 +51,7 @@ export async function main(args = process.argv.slice(2)) {
   if (args[0] === '--') args = args.slice(1);
   let scenario;
   let reportPath;
+  let restyleRtl = false, restyleNarrow = false;
   const gallery = { appearance: 'dark', scale: '1', accent: '#869677', reducedMotion: false };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--scenario') scenario = args[++i];
@@ -59,6 +60,8 @@ export async function main(args = process.argv.slice(2)) {
     else if (args[i] === '--scale') gallery.scale = args[++i];
     else if (args[i] === '--accent') gallery.accent = args[++i];
     else if (args[i] === '--reduced-motion') gallery.reducedMotion = true;
+    else if (args[i] === '--rtl') restyleRtl = true;
+    else if (args[i] === '--narrow') restyleNarrow = true;
     else { console.error(`Unknown argument: ${args[i]}`); return 2; }
   }
   if (!['dark', 'light'].includes(gallery.appearance) || !['1', '1.25', '1.5', '2'].includes(gallery.scale)
@@ -66,9 +69,21 @@ export async function main(args = process.argv.slice(2)) {
     console.error('Invalid gallery appearance, scale or accent.');
     return 2;
   }
+  if ((restyleRtl || restyleNarrow) && scenario !== 'restyle-baseline') {
+    console.error('--rtl and --narrow are restyle-baseline fixture options only.'); return 2;
+  }
   if (!scenario || !known.has(scenario) || !reportPath) {
     console.error('Usage: node scripts/test-quickshell.mjs --scenario <' + [...known].join('|') + '> --report <path>');
     return 2;
+  }
+  if (scenario === 'restyle-baseline') {
+    const socket=process.env.PENTAD_PRIVATE_DBUS_SOCKET;
+    if (process.env.PENTAD_HEADLESS !== '1' || !socket || !process.env.DBUS_SESSION_BUS_ADDRESS?.startsWith(`unix:path=${socket},`)
+        || process.env.DBUS_SESSION_BUS_ADDRESS === process.env.PENTAD_PARENT_DBUS
+        || process.env.WAYLAND_DISPLAY !== path.join(process.env.XDG_RUNTIME_DIR || '', 'pentad-test-virtual')
+        || process.env.DISPLAY || process.env.HYPRLAND_INSTANCE_SIGNATURE) {
+      console.error('Restyle baseline requires the documented private compositor and session bus.'); return 2;
+    }
   }
   // bar-tools-ui clicks the radio, power, night-light and capture tools for real; only the stand-ins that
   // tests/tooling/bar-tools-ui.mjs puts first in PATH keep those clicks away from the machine.
@@ -402,7 +417,7 @@ print(json.dumps(data))
           .includes(process.env.PENTAD_MEDIA_FIXTURE) ? process.env.PENTAD_MEDIA_FIXTURE : 'playing';
         report.environment.mediaFixture = env.PENTAD_MEDIA_FIXTURE;
       }
-      if (['design-system', 'filter-chip', 'control-templates', 'tool-context', 'bar-tools-ui', 'application-mixer', 'bar', 'bar-visual', 'workspace-capsule', 'media', 'popups', 'control-center', 'window-navigation-visual', 'shelf-files', 'shelf', 'stash-window', 'sidebar-tools', 'sidebar-file-tools', 'screenshot-editor', 'settings-window', 'catalog', 'level-overlay', 'wallpaper', 'lock-screen', 'showcase', 'spotlight-host', 'notification-popup', 'cheatsheet', 'submap-hint', 'file-drop', 'spring-dropdown', 'combo-motion', 'scrubber', 'regulator-b11', 'audio-popup', 'hold-button', 'wheel-picker', 'chat-models', 'settings-models', 'settings-input', 'layout-edit'].includes(scenario)) {
+      if (['design-system', 'filter-chip', 'control-templates', 'tool-context', 'bar-tools-ui', 'application-mixer', 'bar', 'bar-visual', 'workspace-capsule', 'media', 'popups', 'control-center', 'window-navigation-visual', 'shelf-files', 'shelf', 'stash-window', 'sidebar-tools', 'sidebar-file-tools', 'screenshot-editor', 'settings-window', 'catalog', 'level-overlay', 'wallpaper', 'lock-screen', 'showcase', 'spotlight-host', 'notification-popup', 'cheatsheet', 'submap-hint', 'file-drop', 'spring-dropdown', 'combo-motion', 'scrubber', 'regulator-b11', 'audio-popup', 'hold-button', 'wheel-picker', 'chat-models', 'settings-models', 'settings-input', 'layout-edit', 'restyle-baseline'].includes(scenario)) {
         const font = spawnSync('fc-match', ['-f', '%{family}\n%{file}', 'Geist'], { encoding: 'utf8', timeout: 5000 });
         const [family, fontPath] = (font.stdout || '').trim().split('\n');
         report.environment.font = { requested: 'Geist', resolved: family || 'unavailable' };
@@ -465,6 +480,16 @@ print(json.dumps(data))
         await mkdir(path.dirname(capture), { recursive: true });
         await rm(capture, { force: true });
         env.PENTAD_ARTIFACT_PATH = capture;
+        if (scenario === 'restyle-baseline') {
+          env.DBUS_SYSTEM_BUS_ADDRESS = 'unix:path=/dev/null';
+          env.DBUS_SESSION_BUS_ADDRESS = process.env.DBUS_SESSION_BUS_ADDRESS;
+          env.PENTAD_PRIVATE_DBUS_SOCKET = process.env.PENTAD_PRIVATE_DBUS_SOCKET;
+          env.PENTAD_RESTYLE_RTL = restyleRtl ? '1' : '0';
+          env.PENTAD_RESTYLE_NARROW = restyleNarrow ? '1' : '0';
+          report.environment.restyle = { rtl: restyleRtl, narrow: restyleNarrow };
+          for (const suffix of ['loading','unavailable','error','keyboard-focus','active','forecast','restored','pointer-hover','pointer-pressed','pointer-active'])
+            await rm(`${capture}.${suffix}.png`, { force: true });
+        }
         if (scenario === 'bar-visual') {
           env.PENTAD_TOOLTIP_CAPTURE_PATH = `${capture}.tooltip.png`;
           env.PENTAD_TOOLTIP_LONG_CAPTURE_PATH = `${capture}.tooltip-long.png`;
@@ -481,6 +506,32 @@ print(json.dumps(data))
       }
       const child = spawn('qs', ['--no-duplicate', '--path', stagedConfig], { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
       let output = '';
+      // Sample only the owned fixture process; no other desktop process is inspected.
+      // This is an active fixture workload, not idle/compositor/GPU measurement.
+      const processSamples=[];
+      let procSampling=null, procStart=null, pendingSample=Promise.resolve(), samplingBusy=false;
+      const readOwnedSample=async()=>{
+        if (!child.pid || samplingBusy) return;
+        samplingBusy=true;
+        try {
+          const timeNs=process.hrtime.bigint().toString();
+          const before=await readFile(`/proc/${child.pid}/stat`,'utf8');
+          const fields=before.slice(before.lastIndexOf(')')+2).trim().split(/\s+/);
+          const startTicks=fields[19];
+          if (procStart!==null && startTicks!==procStart) return;
+          procStart=startTicks;
+          const rollup=await readFile(`/proc/${child.pid}/smaps_rollup`,'utf8').catch(()=>null);
+          const after=await readFile(`/proc/${child.pid}/stat`,'utf8');
+          if (after.slice(after.lastIndexOf(')')+2).trim().split(/\s+/)[19]!==procStart) return;
+          const metric=name=> { const match=rollup?.match(new RegExp(`^${name}:\\s+(\\d+) kB$`,'m')); return match?Number(match[1]):null; };
+          processSamples.push({timeNs,startTicks,userTicks:Number(fields[11]),systemTicks:Number(fields[12]),pssKiB:metric('Pss'),rssKiB:metric('Rss')});
+        } catch { /* process may have exited; missing samples are not a zero measurement */ }
+        finally {samplingBusy=false;}
+      };
+      if (scenario==='restyle-baseline') {
+        pendingSample=readOwnedSample();
+        procSampling=setInterval(()=> { if(!samplingBusy) pendingSample=readOwnedSample(); },500);
+      }
       child.stdout.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
       child.stderr.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
       let timedOut = false;
@@ -497,6 +548,13 @@ print(json.dumps(data))
         child.once('close', (code, signal) => resolve({ code, signal }));
       });
       clearTimeout(timer);
+      if (procSampling!==null) {
+        clearInterval(procSampling); await pendingSample;
+        const hz=spawnSync('getconf',['CLK_TCK'],{encoding:'utf8',timeout:5000});
+        report.restyleProcessResources={scope:'owned qs process only during active fixture; no helpers, GPU, compositor or idle claims',
+          clockTicksPerSecond:hz.status===0&&Number(hz.stdout)>0?Number(hz.stdout):null, samples:processSamples,
+          status:processSamples.length>=2?'sampled':'unverified'};
+      }
       const { events, checks } = parseTestOutput(output);
       report.checks = checks;
       const errors = output.split(/\r?\n/).filter((line) => /module .* not installed|could not connect to display|failed to create.*display/i.test(line));
@@ -678,6 +736,20 @@ print(json.dumps(data))
         } catch (error) {
           report.status = 'fail';
           report.checks.push({ name: 'gallery-capture', status: 'fail', detail: error.message });
+        }
+      }
+      if (scenario === 'restyle-baseline') {
+        const traces = output.split(/\r?\n/).filter(line => line.includes('PENTAD_RESTYLE_TRACE '));
+        if (traces.length === 1) {
+          try { report.restyleTrace = JSON.parse(traces[0].slice(traces[0].indexOf('PENTAD_RESTYLE_TRACE ') + 'PENTAD_RESTYLE_TRACE '.length)); }
+          catch (error) { report.checks.push({name:'restyle-trace',status:'fail',detail:error.message}); report.status='fail'; }
+        } else { report.checks.push({name:'restyle-trace',status:'fail',detail:'Expected one fixture trace.'}); if (report.status === 'pass') report.status='fail'; }
+        const captures = ['', ...['loading','unavailable','error','keyboard-focus','active','forecast','restored','pointer-hover','pointer-pressed','pointer-active'].map(suffix=>`.${suffix}.png`)];
+        for (const suffix of captures) {
+          const capture = path.resolve(`${reportPath}.png${suffix}`);
+          const bytes = await stat(capture).then(info => info.size, () => 0);
+          if (bytes > 8) { await chmod(capture,0o600); if (!report.artifacts.includes(capture)) report.artifacts.push(capture); }
+          else if (report.status === 'pass') { report.checks.push({name:'restyle-capture',status:'fail',detail:`Missing ${suffix || 'ready'} native PNG`}); report.status='fail'; }
         }
       }
       if (output) {
