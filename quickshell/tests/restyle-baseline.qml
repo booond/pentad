@@ -21,6 +21,7 @@ ShellRoot {
     property var calls: []
     property int phase: 0
     property int capturePending: 0
+    property var pendingGrabs: []
     property int frameCount: 0
     property bool completed: false
     property bool started: false
@@ -193,23 +194,73 @@ ShellRoot {
             setup:faceSnapshot(findFace(setupHost.view)),popupOpen:root.popups.childSurface!==null,popupCount:root.popups.children.length,barClock:rect(clockBar.viewFor("pentad.clock"),canvas),
             calls:root.calls.slice()});
     }
+    function requestGrabFrame(grab) {
+        if (!grab.window || !grab.window.visible) {
+            check("capture-"+grab.name,false,"native target window disappeared while waiting for grab");
+            finish();
+            return false;
+        }
+        // QQuickWindow.update() and inherited QWindow.requestUpdate() are public slots.
+        // request only the real window containing the target, while its capture is outstanding.
+        grab.attempts++;
+        grab.window.update();
+        grab.window.requestUpdate();
+        return true;
+    }
+    function disconnectGrabFrame(grab) {
+        if (grab.window) grab.window.frameSwapped.disconnect(grab.onFrame);
+    }
     function capture(name,item) {
-        const target=item || canvas;
-        if (!outputPath || !target) {check("capture-"+name,false,"missing native target/path");return;}
+        if (root.completed) return;
+        const target=arguments.length>1 ? item : canvas;
+        if (!outputPath || !target || !target.Window.window) {
+            check("capture-"+name,false,"missing native target/path/window");return;
+        }
+        const grab={name:name,window:target.Window.window,attempts:0,startedAt:Date.now(),firstFrame:root.frameCount,framesDuring:0};
+        grab.onFrame=function() { grab.framesDuring++; };
+        grab.window.frameSwapped.connect(grab.onFrame);
+        root.pendingGrabs=root.pendingGrabs.concat([grab]);
         capturePending++;
         const dpr=fixtureWindow.screen.devicePixelRatio;
         const targetSize=Qt.size(Math.round(target.width*dpr),Math.round(target.height*dpr));
         console.log("PENTAD_RESTYLE_RENDER grab-request "+JSON.stringify({name:name,
             width:target.width,height:target.height,dpr:dpr,targetWidth:targetSize.width,targetHeight:targetSize.height,
-            visible:target.visible,windowVisible:!!target.Window.window&&target.Window.window.visible,
+            visible:target.visible,windowVisible:grab.window.visible,
             graphicsApi:target.GraphicsInfo.api,frames:root.frameCount}));
         const saved=target.grabToImage(function(result) {
+            if (root.completed) return;
             const wrote=result.saveToFile(root.outputPath+(name==="ready"?"":"."+name+".png"));
-            console.log("PENTAD_RESTYLE_RENDER grab-callback "+JSON.stringify({name:name,saved:wrote,frames:root.frameCount}));
+            console.log("PENTAD_RESTYLE_RENDER grab-callback "+JSON.stringify({name:name,saved:wrote,
+                frames:root.frameCount,firstFrame:grab.firstFrame,targetFramesDuring:grab.framesDuring,updateRequests:grab.attempts}));
+            root.disconnectGrabFrame(grab);
             root.check("capture-"+name,wrote);
+            root.pendingGrabs=root.pendingGrabs.filter(entry=>entry.name!==name);
             root.capturePending--;
         },targetSize);
-        if (!saved) {root.capturePending--;check("capture-"+name,false,"grabToImage rejected");}
+        if (!saved) {
+            root.disconnectGrabFrame(grab);
+            root.pendingGrabs=root.pendingGrabs.filter(entry=>entry.name!==name);
+            root.capturePending--;check("capture-"+name,false,"grabToImage rejected");return;
+        }
+        requestGrabFrame(grab);
+    }
+    // This bounded, test-only frame pump changes no item or pixels. It supports both the
+    // main placement canvas and the real popup surface; no compositor or service access.
+    // Time/requests are diagnostics, not frame pacing or latency measurements.
+    Timer {
+        interval:100;repeat:true;running:root.capturePending>0&&!root.completed
+        onTriggered:{
+            for (const grab of root.pendingGrabs.slice()) {
+                const elapsed=Date.now()-grab.startedAt;
+                if (elapsed>=5000 || grab.attempts>=50) {
+                    console.log("PENTAD_RESTYLE_RENDER grab-timeout "+JSON.stringify({name:grab.name,
+                        elapsedMs:elapsed,updateRequests:grab.attempts,firstFrame:grab.firstFrame,frames:root.frameCount,targetFramesDuring:grab.framesDuring}));
+                    root.check("capture-"+grab.name,false,"native grab callback did not complete after bounded frame requests");
+                    root.finish();return;
+                }
+                if (!root.requestGrabFrame(grab)) return;
+            }
+        }
     }
     function sample(name) { snapshot(name);capture(name); }
     function changedState(status,value,msg) { port.change(keyA,root.state(status,value,msg)); }
@@ -218,6 +269,8 @@ ShellRoot {
         completed=true;
         console.log("PENTAD_RESTYLE_RENDER finish "+JSON.stringify({frames:root.frameCount,pending:root.capturePending}));
         root.check("native-window-frame-swapped",root.frameCount>0);
+        root.check("all-native-grabs-finished",root.capturePending===0&&root.pendingGrabs.length===0);
+        for (const grab of root.pendingGrabs) root.disconnectGrabFrame(grab);
         console.log("PENTAD_RESTYLE_TRACE "+JSON.stringify({appearance:appearance, rtl:rtl,narrow:narrow,reduced:reduced,
             observedMirroring:canvas.LayoutMirroring.enabled,dpr:fixtureWindow.screen.devicePixelRatio,
             fontFamily:Theme.geist.name,fontStatus:Theme.geist.status,checks:checks,samples:samples,calls:calls}));

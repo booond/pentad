@@ -21,7 +21,8 @@ jobs:
     env:
       PENTAD_BASE: 958d91aaa1a8e27e672f49cb82dd40a38d62896a
       PENTAD_BASE_TREE: 503aef54352a790e04ec7b0d6a3d51dff2e2e394
-      PENTAD_PRIOR_TEST_COMMIT: bcc4ba409a51dc5aa61fa3856c8322d3de992926
+      PENTAD_PRIOR_TEST_COMMIT: ca1d04c55ea65e1dbd96672ef7a7b462812e223f
+      PENTAD_ENV_TEST_COMMIT: bcc4ba409a51dc5aa61fa3856c8322d3de992926
       PENTAD_FIRST_TEST_COMMIT: a6692b033288f3f01da2d3e927e8a6f6ea09940f
     steps:
       - name: Choose unique evidence directory
@@ -33,7 +34,7 @@ jobs:
       - run: pacman -Syu --noconfirm --needed git python dbus kwin mesa
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7, verified tag
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7, verified tag
         with:
@@ -45,9 +46,10 @@ jobs:
           git config --global --add safe.directory "$PWD"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git show -s --format=%P HEAD)" = "$PENTAD_PRIOR_TEST_COMMIT"
-          test "$(git show -s --format=%P "$PENTAD_PRIOR_TEST_COMMIT")" = "$PENTAD_FIRST_TEST_COMMIT"
+          test "$(git show -s --format=%P "$PENTAD_PRIOR_TEST_COMMIT")" = "$PENTAD_ENV_TEST_COMMIT"
+          test "$(git show -s --format=%P "$PENTAD_ENV_TEST_COMMIT")" = "$PENTAD_FIRST_TEST_COMMIT"
           test "$(git show -s --format=%P "$PENTAD_FIRST_TEST_COMMIT")" = "$PENTAD_BASE"
-          test "$(git diff --name-status --no-renames "$PENTAD_PRIOR_TEST_COMMIT" HEAD)" = "$(printf 'M\t.github/workflows/restyle-native-baseline.yml\nM\tquickshell/tests/restyle-baseline.qml\nM\tscripts/test-quickshell.mjs')"
+          test "$(git diff --name-status --no-renames "$PENTAD_PRIOR_TEST_COMMIT" HEAD)" = "$(printf 'M\t.github/workflows/restyle-native-baseline.yml\nM\tquickshell/tests/restyle-baseline.qml')"
           test "$(git rev-parse "$PENTAD_BASE^{tree}")" = "$PENTAD_BASE_TREE"
           expected_paths=$(printf 'A\t.github/workflows/restyle-native-baseline.yml\nA\tquickshell/tests/restyle-baseline.qml\nM\tscripts/test-quickshell.mjs\nA\tscripts/test-restyle-baseline.mjs\n')
           test "$(git diff --name-status --no-renames "$PENTAD_BASE" HEAD)" = "$expected_paths" || {
@@ -56,7 +58,7 @@ jobs:
           test ! -e "$EVIDENCE"
           install -d -m 755 "$EVIDENCE"
           {
-            git log -4 --first-parent --format='%H %T %s'
+            git log -5 --first-parent --format='%H %T %s'
             git diff --stat "$PENTAD_BASE" HEAD
             git diff --name-status "$PENTAD_BASE" HEAD
           } > "$EVIDENCE/source-provenance.txt"
