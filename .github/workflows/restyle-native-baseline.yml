@@ -21,7 +21,8 @@ jobs:
     env:
       PENTAD_BASE: 958d91aaa1a8e27e672f49cb82dd40a38d62896a
       PENTAD_BASE_TREE: 503aef54352a790e04ec7b0d6a3d51dff2e2e394
-      PENTAD_PRIOR_TEST_COMMIT: a6692b033288f3f01da2d3e927e8a6f6ea09940f
+      PENTAD_PRIOR_TEST_COMMIT: bcc4ba409a51dc5aa61fa3856c8322d3de992926
+      PENTAD_FIRST_TEST_COMMIT: a6692b033288f3f01da2d3e927e8a6f6ea09940f
     steps:
       - name: Choose unique evidence directory
         shell: bash
@@ -32,7 +33,7 @@ jobs:
       - run: pacman -Syu --noconfirm --needed git python dbus kwin mesa
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7, verified tag
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7, verified tag
         with:
@@ -44,8 +45,9 @@ jobs:
           git config --global --add safe.directory "$PWD"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git show -s --format=%P HEAD)" = "$PENTAD_PRIOR_TEST_COMMIT"
-          test "$(git show -s --format=%P "$PENTAD_PRIOR_TEST_COMMIT")" = "$PENTAD_BASE"
-          test "$(git diff --name-status --no-renames "$PENTAD_PRIOR_TEST_COMMIT" HEAD)" = "$(printf 'M\t.github/workflows/restyle-native-baseline.yml')"
+          test "$(git show -s --format=%P "$PENTAD_PRIOR_TEST_COMMIT")" = "$PENTAD_FIRST_TEST_COMMIT"
+          test "$(git show -s --format=%P "$PENTAD_FIRST_TEST_COMMIT")" = "$PENTAD_BASE"
+          test "$(git diff --name-status --no-renames "$PENTAD_PRIOR_TEST_COMMIT" HEAD)" = "$(printf 'M\t.github/workflows/restyle-native-baseline.yml\nM\tquickshell/tests/restyle-baseline.qml\nM\tscripts/test-quickshell.mjs')"
           test "$(git rev-parse "$PENTAD_BASE^{tree}")" = "$PENTAD_BASE_TREE"
           expected_paths=$(printf 'A\t.github/workflows/restyle-native-baseline.yml\nA\tquickshell/tests/restyle-baseline.qml\nM\tscripts/test-quickshell.mjs\nA\tscripts/test-restyle-baseline.mjs\n')
           test "$(git diff --name-status --no-renames "$PENTAD_BASE" HEAD)" = "$expected_paths" || {
@@ -54,7 +56,7 @@ jobs:
           test ! -e "$EVIDENCE"
           install -d -m 755 "$EVIDENCE"
           {
-            git log -3 --first-parent --format='%H %T %s'
+            git log -4 --first-parent --format='%H %T %s'
             git diff --stat "$PENTAD_BASE" HEAD
             git diff --name-status "$PENTAD_BASE" HEAD
           } > "$EVIDENCE/source-provenance.txt"
@@ -141,13 +143,23 @@ jobs:
           git archive "$PENTAD_BASE" | tar -x -C "$scratch/base"
           git archive HEAD | tar -x -C "$scratch/fixture"
           install -m 755 "$(command -v kwin_wayland)" "$scratch/bin/kwin_wayland"
-          install -d -m 755 -o nobody "$EVIDENCE/native" "$EVIDENCE/startup"
+          install -d -m 755 -o nobody "$EVIDENCE/native" "$EVIDENCE/startup" "$EVIDENCE/probe"
           install -d -m 700 -o nobody "$scratch/runner-home"
           # Run only on a private compositor, empty home, no live session or system bus.
           unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS HYPRLAND_INSTANCE_SIGNATURE
           runner=(runuser -u nobody -- env -i "PATH=$scratch/bin:$PATH" "HOME=$scratch/runner-home" LANG=C.UTF-8 DBUS_SYSTEM_BUS_ADDRESS=unix:path=/dev/null "PENTAD_RESTYLE_SOURCE_COMMIT=$PENTAD_BASE" "PENTAD_RESTYLE_SOURCE_TREE=$PENTAD_BASE_TREE")
           set +e
-          # A/A startup first; never launch another compositor after a timed-out fixture suite.
+          # A single unchanged dark/100% fixture is the renderer preflight. If it
+          # fails, keep all raw evidence and stop rather than repeat a dead capture.
+          cd "$scratch/fixture"
+          timeout -k 10 120 "${runner[@]}" node scripts/test-quickshell-headless.mjs --scenario restyle-baseline --report "$EVIDENCE/probe/dark-1.json" --appearance dark --scale 1 2>&1 | tee "$EVIDENCE/probe.log"
+          probe_status=("${PIPESTATUS[@]}")
+          printf 'probe_exit=%s\nprobe_log_exit=%s\n' "${probe_status[@]}" | tee "$EVIDENCE/results.txt"
+          if [ "${probe_status[0]}" -ne 0 ] || [ "${probe_status[1]}" -ne 0 ] || [ ! -s "$EVIDENCE/probe/dark-1.json.png" ]; then
+            echo 'Native preflight failed; retaining artifacts without proceeding to paired matrix.' >&2
+            exit 1
+          fi
+          # A/A startup next; never launch another compositor after a timed-out fixture suite.
           cd "$scratch/base"
           timeout -k 10 300 "${runner[@]}" node scripts/test-quickshell-headless.mjs --startup "$scratch/base" 2>&1 | tee "$EVIDENCE/startup/aa.log"
           startup_status=("${PIPESTATUS[@]}")
@@ -160,7 +172,7 @@ jobs:
           timeout -k 15 1500 "${runner[@]}" node scripts/test-restyle-baseline.mjs --output "$EVIDENCE/native" 2>&1 | tee "$EVIDENCE/native.log"
           visual_status=("${PIPESTATUS[@]}")
           set -e
-          printf 'native_exit=%s\nnative_log_exit=%s\nstartup_aa_exit=%s\nstartup_log_exit=%s\n' "${visual_status[@]}" "${startup_status[@]}" | tee "$EVIDENCE/results.txt"
+          printf 'native_exit=%s\nnative_log_exit=%s\nstartup_aa_exit=%s\nstartup_log_exit=%s\n' "${visual_status[@]}" "${startup_status[@]}" | tee -a "$EVIDENCE/results.txt"
           test "${#visual_status[@]}" -eq 2
           test "${#startup_status[@]}" -eq 2
           test "${visual_status[0]}" -eq 0

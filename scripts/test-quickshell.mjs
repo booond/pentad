@@ -47,6 +47,20 @@ export function qmlRuntimeErrors(output) {
   return output.split(/\r?\n/).filter(line => undefinedQmlAssignment.test(line) || /TypeError:|ReferenceError:|SyntaxError:|Binding loop detected|Failed to load configuration|Cannot load controller|Cannot assign to non-existent property|Detected function .* in Connections element[^\n]*no signal .* matches/i.test(line));
 }
 
+// Match the startup benchmark's software-GL Qt Wayland renderer, but only after the
+// documented virtual KWin wrapper proves its own private display and session bus.
+// Do not forward arbitrary external Qt/graphics environment variables.
+export function privateKwinRenderer(env) {
+  const socket = env.PENTAD_PRIVATE_DBUS_SOCKET;
+  if (env.PENTAD_HEADLESS !== '1' || !socket || !env.XDG_RUNTIME_DIR
+      || !env.DBUS_SESSION_BUS_ADDRESS?.startsWith(`unix:path=${socket},`)
+      || env.DBUS_SESSION_BUS_ADDRESS === env.PENTAD_PARENT_DBUS
+      || env.WAYLAND_DISPLAY !== path.join(env.XDG_RUNTIME_DIR, 'pentad-test-virtual')
+      || env.DISPLAY || env.HYPRLAND_INSTANCE_SIGNATURE) return null;
+  return { QT_QPA_PLATFORM: 'wayland', LIBGL_ALWAYS_SOFTWARE: '1',
+    QSG_RENDER_LOOP: 'basic', QSG_INFO: '1', DBUS_SYSTEM_BUS_ADDRESS: 'unix:path=/dev/null' };
+}
+
 export async function main(args = process.argv.slice(2)) {
   if (args[0] === '--') args = args.slice(1);
   let scenario;
@@ -76,14 +90,9 @@ export async function main(args = process.argv.slice(2)) {
     console.error('Usage: node scripts/test-quickshell.mjs --scenario <' + [...known].join('|') + '> --report <path>');
     return 2;
   }
-  if (scenario === 'restyle-baseline') {
-    const socket=process.env.PENTAD_PRIVATE_DBUS_SOCKET;
-    if (process.env.PENTAD_HEADLESS !== '1' || !socket || !process.env.DBUS_SESSION_BUS_ADDRESS?.startsWith(`unix:path=${socket},`)
-        || process.env.DBUS_SESSION_BUS_ADDRESS === process.env.PENTAD_PARENT_DBUS
-        || process.env.WAYLAND_DISPLAY !== path.join(process.env.XDG_RUNTIME_DIR || '', 'pentad-test-virtual')
-        || process.env.DISPLAY || process.env.HYPRLAND_INSTANCE_SIGNATURE) {
-      console.error('Restyle baseline requires the documented private compositor and session bus.'); return 2;
-    }
+  const renderer = privateKwinRenderer(process.env);
+  if (scenario === 'restyle-baseline' && !renderer) {
+    console.error('Restyle baseline requires the documented private compositor and session bus.'); return 2;
   }
   // bar-tools-ui clicks the radio, power, night-light and capture tools for real; only the stand-ins that
   // tests/tooling/bar-tools-ui.mjs puts first in PATH keep those clicks away from the machine.
@@ -410,6 +419,11 @@ print(json.dumps(data))
         }
         env.QT_SCALE_FACTOR = gallery.scale;
         report.environment.displayKind = 'private-virtual';
+      }
+      if (renderer) {
+        Object.assign(env, renderer);
+        report.environment.renderer = { QPA: renderer.QT_QPA_PLATFORM, softwareGL: renderer.LIBGL_ALWAYS_SOFTWARE,
+          renderLoop: renderer.QSG_RENDER_LOOP, sceneGraphInfo: renderer.QSG_INFO };
       }
       if (process.env.DISPLAY) env.DISPLAY = process.env.DISPLAY;
       if (scenario === 'media') {

@@ -21,6 +21,7 @@ ShellRoot {
     property var calls: []
     property int phase: 0
     property int capturePending: 0
+    property int frameCount: 0
     property bool completed: false
     property bool started: false
     readonly property bool rtl: Quickshell.env("PENTAD_RESTYLE_RTL") === "1"
@@ -138,6 +139,16 @@ ShellRoot {
             }
         }
     }
+    // The startup benchmark uses the same backing QQuickWindow signal. Keep renderer
+    // diagnostics out of the deterministic semantic trace; raw console logs retain them.
+    Connections {
+        target: canvas.Window.window
+        function onFrameSwapped() {
+            root.frameCount++;
+            if (root.frameCount === 1)
+                console.log("PENTAD_RESTYLE_RENDER first-frame graphicsApi="+canvas.GraphicsInfo.api);
+        }
+    }
     function findFace(item) {
         if (!item) return null;
         if (item.capsuleItem !== undefined && item.interactive !== undefined && item.detailText !== undefined) return item;
@@ -188,8 +199,14 @@ ShellRoot {
         capturePending++;
         const dpr=fixtureWindow.screen.devicePixelRatio;
         const targetSize=Qt.size(Math.round(target.width*dpr),Math.round(target.height*dpr));
+        console.log("PENTAD_RESTYLE_RENDER grab-request "+JSON.stringify({name:name,
+            width:target.width,height:target.height,dpr:dpr,targetWidth:targetSize.width,targetHeight:targetSize.height,
+            visible:target.visible,windowVisible:!!target.Window.window&&target.Window.window.visible,
+            graphicsApi:target.GraphicsInfo.api,frames:root.frameCount}));
         const saved=target.grabToImage(function(result) {
-            root.check("capture-"+name,result.saveToFile(root.outputPath+(name==="ready"?"":"."+name+".png")));
+            const wrote=result.saveToFile(root.outputPath+(name==="ready"?"":"."+name+".png"));
+            console.log("PENTAD_RESTYLE_RENDER grab-callback "+JSON.stringify({name:name,saved:wrote,frames:root.frameCount}));
+            root.check("capture-"+name,wrote);
             root.capturePending--;
         },targetSize);
         if (!saved) {root.capturePending--;check("capture-"+name,false,"grabToImage rejected");}
@@ -199,6 +216,8 @@ ShellRoot {
     function finish() {
         if (completed) return;
         completed=true;
+        console.log("PENTAD_RESTYLE_RENDER finish "+JSON.stringify({frames:root.frameCount,pending:root.capturePending}));
+        root.check("native-window-frame-swapped",root.frameCount>0);
         console.log("PENTAD_RESTYLE_TRACE "+JSON.stringify({appearance:appearance, rtl:rtl,narrow:narrow,reduced:reduced,
             observedMirroring:canvas.LayoutMirroring.enabled,dpr:fixtureWindow.screen.devicePixelRatio,
             fontFamily:Theme.geist.name,fontStatus:Theme.geist.status,checks:checks,samples:samples,calls:calls}));
